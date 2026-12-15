@@ -852,8 +852,64 @@
       }, 2000);
     }
 
+    // "Check now": say right away that something is happening, then report what was found.
     var check = document.getElementById("check-updates");
-    if (check) check.addEventListener("click", function () { queue(source.dataset.checkUrl); });
+    var checking = false;
+
+    function finishCheck(data, failed) {
+      checking = false;
+      if (check) { check.disabled = false; check.textContent = "Check now"; }
+      dismissToast("update-check");
+      var result;
+      if (failed || data.status === "error") {
+        result = { kind: "error", title: "Could not check for updates", text: (data && data.error) || "The updater did not answer. Check that the updater container is running." };
+      } else if (data.update_available && data.latest_version) {
+        // The regular "Update available" notice (with Install) is already on screen.
+        try { sessionStorage.removeItem("toast-dismissed:update-available:" + data.latest_version); sessionStorage.removeItem("toast-dismissed:update-available"); } catch (e) { /* ignore */ }
+        render(data);
+        return;
+      } else {
+        result = { kind: "done", title: "You are up to date", text: "Running " + (data.current_version || data.latest_version || "the latest version") + ". Checked just now." };
+      }
+      toast("update-check-result", result);
+      window.setTimeout(function () { dismissToast("update-check-result"); }, 7000);
+    }
+
+    function startCheck() {
+      if (checking || requestInFlight) return;
+      checking = true;
+      dismissToast("update-check-result");
+      if (check) { check.disabled = true; check.textContent = "Checking\u2026"; }
+      toast("update-check", { title: "Checking for updates", text: "Asking GitHub for the latest release." });
+      var shownAt = Date.now();
+      var rid = null;
+      var tries = 0;
+      function poll() {
+        tries++;
+        fetch(source.dataset.updateUrl, { credentials: "same-origin" })
+          .then(function (res) { if (!res.ok) throw new Error("status"); return res.json(); })
+          .then(function (data) {
+            var done = rid && data.request_id === rid && data.status !== "checking" && data.status !== "queued";
+            if (done) {
+              render(data);
+              window.setTimeout(function () { finishCheck(data, false); }, Math.max(0, 900 - (Date.now() - shownAt)));
+            } else if (tries > 40) {
+              finishCheck({ error: "The updater did not answer in time. Check that the updater container is running." }, true);
+            } else {
+              window.setTimeout(poll, 750);
+            }
+          })
+          .catch(function () {
+            if (tries > 40) finishCheck({}, true); else window.setTimeout(poll, 1000);
+          });
+      }
+      queue(source.dataset.checkUrl, null, function (data) { rid = data.request_id; poll(); });
+      // queue() reports its own failure through the message line; mirror it here.
+      window.setTimeout(function () {
+        if (checking && !rid) finishCheck({ error: (document.getElementById("update-message") || {}).textContent || "" }, true);
+      }, 5000);
+    }
+    if (check) check.addEventListener("click", startCheck);
     var install = document.getElementById("install-update");
     function startInstall() {
       if (requestInFlight) return;

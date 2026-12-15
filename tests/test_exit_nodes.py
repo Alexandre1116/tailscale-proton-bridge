@@ -433,3 +433,11 @@ def test_chart_scale_follows_the_traffic_instead_of_a_fixed_ceiling():
     body = js.split("function niceMax(value)")[1].split("function draw()")[0]
     assert "10 * 1024" not in body and "10485760" not in body
     assert "units.speed" in body  # the axis follows the unit shown
+
+
+def test_check_now_says_what_it_is_doing():
+    js = open("webui/static/app.js", encoding="utf-8").read()
+    body = js.split("function startCheck()")[1].split("check.addEventListener")[0]
+    assert "Checking for updates" in js and "Checking\\u2026" in body  # shown while it runs
+    assert "check.disabled = true" in body                              # no double clicks
+    assert "You are up to date" in js and "Could not check for updates" in js  # and what it found
