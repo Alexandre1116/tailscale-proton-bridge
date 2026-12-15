@@ -8,6 +8,7 @@ directory.
 """
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -19,7 +20,12 @@ import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, session, url_for
+
+try:
+    import segno
+except ImportError:  # the QR code is a convenience, never a requirement
+    segno = None
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024  # 1 MB é mais do que suficiente para .conf/.ovpn
@@ -31,6 +37,11 @@ OVPN_DIR = os.path.join(VPN_DIR, "openvpn")
 PROFILES_DIR = os.path.join(VPN_DIR, "profiles")
 STATUS_FILE = os.environ.get("STATUS_FILE", "/var/run/bridge-status/status.json")
 TRAFFIC_FILE = os.environ.get("TRAFFIC_FILE", "/var/run/bridge-status/traffic.json")
+USAGE_FILE = os.environ.get("USAGE_FILE", os.path.join(os.path.dirname(TRAFFIC_FILE) or ".", "usage.tsv"))
+RECENT_FILE = os.environ.get("RECENT_FILE", os.path.join(os.path.dirname(TRAFFIC_FILE) or ".", "recent.tsv"))
+MAX_EXIT_NODES = 24
+AUTH_URL_RE = re.compile(r"^https://login\.tailscale\.com/a/[A-Za-z0-9]+$")
+AUTHKEY_RE = re.compile(r"^tskey-[A-Za-z0-9_-]{10,200}$")
 UPDATE_STATE_PATH = os.environ.get("UPDATE_STATE_PATH", "/data/update-state/state.json")
 UPDATE_REQUEST_PATH = os.environ.get("UPDATE_REQUEST_PATH", "/data/update-state/request.json")
 APP_VERSION = os.environ.get("APP_VERSION", "v0.3.0")
@@ -538,9 +549,45 @@ def list_profiles():
                 os.path.isfile(os.path.join(profile_dir, name)) for name in ("vpn_password", "protonvpn_password")
             ),
         }
+        item["enabled"] = _profile_value(metadata_path, "ENABLED", "1") != "0"
+        item["legacy"] = _profile_value(metadata_path, "LEGACY", "0") == "1"
         item["status"] = runtime.get(profile_id, {})
         profiles.append(item)
     return profiles
+
+
+def legacy_node(profiles, env_values, files_present):
+    """The exit node configured through .env, as it is shown next to the others.
+
+    Installs from before exit nodes existed keep running that node. It has no
+    directory of its own until somebody switches it off, so it is described
+    from .env and from the status the bridge reports.
+    """
+    if any(item["id"] == "main" for item in profiles):
+        return None
+    if not (files_present["wireguard"] or files_present["openvpn_conf"]):
+        return None
+    runtime = {}
+    for item in read_status().get("profiles", []):
+        if isinstance(item, dict) and item.get("id") == "main":
+            runtime = item
+    return {
+        "id": "main",
+        "name": env_values.get("TS_HOSTNAME") or "Main exit node",
+        "vpn_type": env_values.get("VPN_TYPE", "auto"),
+        "ts_hostname": env_values.get("TS_HOSTNAME", ""),
+        "legacy": True,
+        "enabled": True,
+        "status": runtime,
+    }
+
+
+def all_nodes(env_values=None, files_present=None):
+    profiles = list_profiles()
+    env_values = load_env() if env_values is None else env_values
+    files_present = files_present_state() if files_present is None else files_present
+    main = legacy_node(profiles, env_values, files_present)
+    return ([main] if main else []) + profiles
 
 
 def save_upload(file_storage, dest_dir, dest_name):
@@ -644,7 +691,7 @@ def build_context(env_values, files_present):
         "env": display_values,
         "secrets_set": secrets_set,
         "files_present": files_present,
-        "profiles": list_profiles(),
+        "profiles": all_nodes(env_values, files_present),
         "csrf_token": csrf_token,
         "app_version": APP_VERSION,
         "vpn_type": env_values.get("VPN_TYPE", "auto"),
@@ -929,8 +976,14 @@ def save_profile():
         os.chmod(directory, 0o700)
     except OSError:
         pass
+    metadata_path = os.path.join(directory, "profile.env")
+    # Saving a node must not switch it back on, or turn it into another kind.
+    for kept in ("ENABLED", "LEGACY"):
+        previous = _profile_value(metadata_path, kept)
+        if previous:
+            values[kept] = previous
     save_private_file(
-        os.path.join(directory, "profile.env"),
+        metadata_path,
         "".join(f"{key}={value}\n" for key, value in values.items()),
     )
 
@@ -971,6 +1024,9 @@ def delete_profile():
     if not token or not hmac.compare_digest(token, session.get("csrf", "")):
         abort(400, "Invalid CSRF token. Reload the page and try again.")
     profile_id = request.form.get("profile_id", "").strip().lower()
+    if profile_id == "main":
+        flash("The main exit node comes from Settings. Switch it off instead of removing it.", "error")
+        return redirect(url_for("index", skip_wizard=1, _anchor="exit-nodes"))
     directory = profile_path(profile_id)
     if not os.path.isdir(directory):
         flash("Profile not found.", "error")
@@ -984,6 +1040,244 @@ def delete_profile():
 @require_auth
 def api_status():
     return jsonify(read_status())
+
+
+# --- traffic history -----------------------------------------------------------
+
+def read_usage(today=None):
+    """Bytes moved through the VPN over the last 30, 60 and 90 days.
+
+    usage.tsv has one "YYYY-MM-DD rx tx" line per day and is written by the
+    bridge. rx is data downloaded through the VPN, tx is data uploaded.
+    """
+    today = today or datetime.now(timezone.utc).date()
+    days = {}
+    try:
+        with open(USAGE_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) != 3:
+                    continue
+                try:
+                    day = datetime.strptime(parts[0], "%Y-%m-%d").date()
+                    days[day] = (max(0, int(parts[1])), max(0, int(parts[2])))
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    windows = {}
+    for window in (30, 60, 90):
+        start = today - timedelta(days=window - 1)
+        rx = sum(v[0] for d, v in days.items() if start <= d <= today)
+        tx = sum(v[1] for d, v in days.items() if start <= d <= today)
+        windows[str(window)] = {"rx": rx, "tx": tx, "total": rx + tx}
+    return {"windows": windows, "since": min(days).isoformat() if days else None}
+
+
+def read_recent(limit=150):
+    """Recent transfer rates in bytes per second: [[epoch_ms, rx, tx], ...]."""
+    samples = []
+    try:
+        with open(RECENT_FILE, "r", encoding="utf-8") as f:
+            lines = f.readlines()[-(limit + 1):]
+    except OSError:
+        return samples
+    previous = None
+    for line in lines:
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        try:
+            stamp, rx, tx = int(parts[0]), max(0, int(parts[1])), max(0, int(parts[2]))
+        except ValueError:
+            continue
+        if previous is not None and stamp > previous:
+            seconds = (stamp - previous) / 1000.0
+            samples.append([stamp, round(rx / seconds), round(tx / seconds)])
+        previous = stamp
+    return samples[-limit:]
+
+
+@app.route("/api/traffic", methods=["GET"])
+@require_auth
+def api_traffic():
+    return jsonify({
+        "recent": read_recent(),
+        "usage": read_usage(),
+        "interval": STATUS_UPDATE_INTERVAL,
+        "server_time": int(time.time() * 1000),
+    })
+
+
+# --- exit nodes: add, switch on and off, sign in -----------------------------------
+
+def slugify(value):
+    slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    return slug[:30].strip("-")
+
+
+def unique_node_id(base):
+    base = base or "node"
+    if base == "main":
+        base = "node"
+    candidate, n = base, 2
+    while os.path.exists(os.path.join(PROFILES_DIR, candidate)):
+        suffix = f"-{n}"
+        candidate = base[: 31 - len(suffix)].rstrip("-") + suffix
+        n += 1
+    return candidate
+
+
+def detect_vpn_kind(file_storage):
+    """wireguard or openvpn, judged by what is inside the file, not its name."""
+    head = file_storage.stream.read(1024 * 1024)
+    file_storage.stream.seek(0)
+    if b"\x00" in head:
+        return None, "The file is not a text configuration."
+    text = head.decode("utf-8", errors="replace")
+    lowered = text.lower()
+    if "[interface]" in lowered and "[peer]" in lowered:
+        return "wireguard", None
+    if "remote " in lowered or "\nclient" in "\n" + lowered:
+        return "openvpn", None
+    return None, "This is not a WireGuard (.conf) or OpenVPN (.ovpn) configuration file."
+
+
+def json_error(message, status=400):
+    return jsonify({"error": message}), status
+
+
+@app.route("/api/nodes", methods=["POST"])
+@require_auth
+def api_create_node():
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    name = request.form.get("name", "").strip()
+    uploaded = request.files.get("vpn_file")
+    if not PROFILE_NAME_RE.fullmatch(name):
+        return json_error("Give the exit node a short name (letters, numbers, spaces, dots, hyphens).")
+    if not uploaded or not uploaded.filename:
+        return json_error("Choose the WireGuard or OpenVPN file from your VPN provider.")
+    if len(list_profiles()) >= MAX_EXIT_NODES - 1:
+        return json_error("This bridge supports up to 23 additional exit nodes.")
+    kind, problem = detect_vpn_kind(uploaded)
+    if problem:
+        return json_error(problem)
+
+    vpn_user = request.form.get("vpn_user", "").strip()
+    vpn_password = request.form.get("vpn_password", "").strip()
+    authkey = request.form.get("ts_authkey", "").strip()
+    for value in (vpn_user, vpn_password, authkey):
+        if "\n" in value or "\r" in value:
+            return json_error("Invalid value.")
+    if authkey and not AUTHKEY_RE.fullmatch(authkey):
+        return json_error("That does not look like a Tailscale auth key (it starts with tskey-).")
+    if kind == "openvpn" and bool(vpn_user) != bool(vpn_password):
+        return json_error("Enter both the OpenVPN username and password, or leave both empty.")
+
+    profile_id = unique_node_id(slugify(name))
+    hostname = f"vpn-{profile_id}"[:63].rstrip("-")
+    directory = profile_path(profile_id)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:
+        pass
+    try:
+        save_upload(uploaded, directory, "wireguard.conf" if kind == "wireguard" else "openvpn.ovpn")
+        if vpn_user and vpn_password:
+            save_private_file(os.path.join(directory, "vpn_user"), vpn_user)
+            save_private_file(os.path.join(directory, "vpn_password"), vpn_password)
+        if authkey:
+            save_private_file(os.path.join(directory, "ts_authkey"), authkey)
+        # profile.env goes last: the bridge starts a node as soon as it appears.
+        save_private_file(
+            os.path.join(directory, "profile.env"),
+            f"ID={profile_id}\nNAME={name}\nVPN_TYPE={kind}\nTS_HOSTNAME={hostname}\nTS_EXTRA_ARGS=\n",
+        )
+    except OSError as exc:
+        shutil.rmtree(directory, ignore_errors=True)
+        return json_error(f"Could not save the exit node: {exc.strerror or exc}", 500)
+    return jsonify({"id": profile_id, "name": name, "vpn_type": kind, "hostname": hostname}), 201
+
+
+def set_node_enabled(profile_id, enabled):
+    """Write ENABLED into profile.env. Returns False when the node does not exist."""
+    directory = profile_path(profile_id)
+    metadata_path = os.path.join(directory, "profile.env")
+    lines = []
+    if os.path.isfile(metadata_path):
+        with open(metadata_path, "r", encoding="utf-8") as f:
+            lines = [line for line in f.read().splitlines() if not line.startswith("ENABLED=")]
+    elif profile_id == "main" and (files_present_state()["wireguard"] or files_present_state()["openvpn_conf"]):
+        # The node configured through .env gets a profile.env only to remember
+        # that it is switched off. It keeps its files, name and identity.
+        lines = ["ID=main", "NAME=Main exit node", "LEGACY=1"]
+    else:
+        return False
+    lines.append(f"ENABLED={'1' if enabled else '0'}")
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    save_private_file(metadata_path, "\n".join(lines) + "\n")
+    return True
+
+
+@app.route("/api/nodes/<profile_id>/enabled", methods=["POST"])
+@require_auth
+def api_node_enabled(profile_id):
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("enabled"), bool):
+        return json_error("Send {\"enabled\": true} or {\"enabled\": false}.")
+    if not PROFILE_ID_RE.fullmatch(profile_id):
+        return json_error("Unknown exit node.", 404)
+    try:
+        found = set_node_enabled(profile_id, data["enabled"])
+    except OSError as exc:
+        return json_error(f"Could not save: {exc.strerror or exc}", 500)
+    if not found:
+        return json_error("Unknown exit node.", 404)
+    return jsonify({"id": profile_id, "enabled": data["enabled"]})
+
+
+@app.route("/api/nodes/<profile_id>/authkey", methods=["POST"])
+@require_auth
+def api_node_authkey(profile_id):
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    if not PROFILE_ID_RE.fullmatch(profile_id):
+        return json_error("Unknown exit node.", 404)
+    directory = profile_path(profile_id)
+    metadata_path = os.path.join(directory, "profile.env")
+    if not os.path.isfile(metadata_path):
+        return json_error("Unknown exit node.", 404)
+    if _profile_value(metadata_path, "LEGACY") == "1":
+        return json_error("This node signs in with TS_AUTHKEY in Settings.")
+    authkey = ((request.get_json(silent=True) or {}).get("authkey") or "").strip()
+    if not AUTHKEY_RE.fullmatch(authkey):
+        return json_error("That does not look like a Tailscale auth key (it starts with tskey-).")
+    save_private_file(os.path.join(directory, "ts_authkey"), authkey)
+    return jsonify({"id": profile_id})
+
+
+@app.route("/api/nodes/<profile_id>/qr.svg", methods=["GET"])
+@require_auth
+def api_node_qr(profile_id):
+    """QR code of the sign-in link this node is waiting on, so a phone can open it."""
+    if segno is None:
+        abort(404)
+    auth_url = ""
+    for item in read_status().get("profiles", []):
+        if isinstance(item, dict) and item.get("id") == profile_id:
+            auth_url = str(item.get("auth_url") or "")
+    # Only Tailscale sign-in links are ever encoded, never arbitrary text.
+    if not AUTH_URL_RE.fullmatch(auth_url):
+        abort(404)
+    buffer = io.BytesIO()
+    segno.make(auth_url, error="m").save(buffer, kind="svg", scale=6, border=2, dark="#1f1e1e", light="#ffffff", xmldecl=False)
+    response = Response(buffer.getvalue(), mimetype="image/svg+xml")
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/api/updates", methods=["GET"])

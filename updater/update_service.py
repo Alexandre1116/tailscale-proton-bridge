@@ -139,6 +139,23 @@ def prepare_state_dir():
         print(f"Warning: could not share {state_dir} with the Web UI: {exc}", flush=True)
 
 
+def prepare_profiles_dir():
+    """Let the Web UI user create exit nodes in ./vpn/profiles.
+
+    The directory is created by Docker as root. The Web UI runs as an
+    unprivileged user and needs to write there; this service runs as root and
+    already has the project mounted.
+    """
+    directory = os.path.join(WORKSPACE, "vpn", "profiles")
+    if not os.path.isdir(directory):
+        return
+    try:
+        os.chown(directory, STATE_UID, STATE_GID)
+        os.chmod(directory, 0o755)
+    except (AttributeError, OSError) as exc:
+        print(f"Warning: could not share {directory} with the Web UI: {exc}", flush=True)
+
+
 def write_state(state):
     state_dir = os.path.dirname(STATE_PATH) or "."
     os.makedirs(state_dir, exist_ok=True)
@@ -347,6 +364,7 @@ def scheduled_check_due(state, env):
 
 def main():
     prepare_state_dir()
+    prepare_profiles_dir()
     state = read_state()
     write_state(state)
     # Populate the banner soon after startup; subsequent automatic checks are

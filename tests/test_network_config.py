@@ -55,30 +55,78 @@ def test_compose_enables_multi_profile_mode_by_default():
     assert "MULTI_PROFILE_ENABLED=${MULTI_PROFILE_ENABLED:-1}" in compose
 
 
-def test_multi_profile_dispatch_requires_a_usable_vpn_configuration():
+def test_the_supervisor_runs_by_default_and_can_be_turned_off():
     entrypoint = (PROJECT_ROOT / "entrypoint.sh").read_text(encoding="utf-8")
 
-    assert "profile_has_vpn_config()" in entrypoint
-    assert 'profile_has_vpn_config "$profile_metadata"' in entrypoint
+    assert 'if [ "${MULTI_PROFILE_ENABLED:-1}" != "0" ]; then\n    exec /multi-entrypoint.sh' in entrypoint
     assert '"exit_node_clients": ${exit_node_clients}' in entrypoint
 
 
-def test_multi_profile_authentication_stays_alive_until_the_user_finishes():
+def test_exit_nodes_are_watched_and_started_one_at_a_time():
     supervisor = (PROJECT_ROOT / "multi-entrypoint.sh").read_text(encoding="utf-8")
 
+    # A sign-in that is waiting on a person must not block the other nodes.
     assert 'PROFILE_UP_PIDS[$i]="$up_pid"' in supervisor
     assert "process_pending_profiles" in supervisor
-    assert "has_active_profile" in supervisor
-    assert 'if [ "${PROFILE_STATES[$i]}" = pending ] && [ -n "${PROFILE_UP_PIDS[$i]:-}" ]; then' in supervisor
     assert 'kill -TERM "$up_pid"' not in supervisor
+    # The folder is re-read all the time, so nodes can come and go.
+    assert "scan_profiles" in supervisor and "reconcile_profiles" in supervisor
+    # A failing node restarts alone; the container must not exit for it.
+    assert "restarting the container" not in supervisor.replace("telemetry writer stopped unexpectedly; restarting the container", "")
 
 
 def test_multi_profile_kill_switch_precedes_exit_node_advertisement():
     supervisor = (PROJECT_ROOT / "multi-entrypoint.sh").read_text(encoding="utf-8")
-    advertise_exit_node = 'tailscale --socket="${TS_SOCKETS[$i]}" up --authkey='
+    # Functions are only definitions. What runs first is decided by the main
+    # loop, which must come after both FORWARD chains are set to DROP.
+    main_loop = supervisor.index("\n    scan_profiles\n")
 
-    assert supervisor.index("iptables -P FORWARD DROP") < supervisor.index(advertise_exit_node)
-    assert supervisor.index("ip6tables -P FORWARD DROP") < supervisor.index(advertise_exit_node)
+    assert supervisor.index("\niptables -P FORWARD DROP") < main_loop
+    assert supervisor.index("ip6tables -P FORWARD DROP") < main_loop
+    assert 'tailscale --socket="${TS_SOCKETS[$i]}" up --authkey=' in supervisor[:main_loop]
+
+
+def test_tailscaled_is_not_given_a_flag_it_rejects():
+    # tailscaled has no --netfilter-mode (only `tailscale up` does). Passing it
+    # made every exit node fail to start.
+    supervisor = (PROJECT_ROOT / "multi-entrypoint.sh").read_text(encoding="utf-8")
+    daemon = supervisor[supervisor.index("tailscaled --state="):supervisor.index("TS_PIDS[$i]=$!")]
+
+    assert "netfilter-mode" not in daemon
+    assert "netfilter-mode=off" in supervisor[supervisor.index('"${TS_SOCKETS[$i]}" up --authkey='):]
+
+
+def test_the_node_from_env_keeps_its_name_files_and_identity():
+    supervisor = (PROJECT_ROOT / "multi-entrypoint.sh").read_text(encoding="utf-8")
+
+    assert 'PROFILE_HOSTNAMES[$i]="${TS_HOSTNAME:-protonvpn-bridge}"' in supervisor
+    assert 'state_file="$STATE_ROOT/tailscaled.state"' in supervisor
+    assert "find_vpn_file \"$LEGACY_WG_DIR\" conf vpn.conf protonvpn.conf" in supervisor
+    assert "sync_profile main" in supervisor
+
+
+def test_tailscale_underlay_is_kept_for_every_node():
+    supervisor = (PROJECT_ROOT / "multi-entrypoint.sh").read_text(encoding="utf-8")
+
+    assert 'sport "$((TS_PORT + i))"' in supervisor
+    assert 'tailscaled --state="$state_file"' in supervisor and '--port="$((TS_PORT + i))"' in supervisor
+
+
+def test_usage_history_lives_in_the_status_volume():
+    supervisor = (PROJECT_ROOT / "multi-entrypoint.sh").read_text(encoding="utf-8")
+
+    assert 'USAGE_FILE="$STATUS_DIR/usage.tsv"' in supervisor
+    # cleanup() removes status.json and traffic.json, never the history.
+    cleanup = supervisor[supervisor.index("cleanup() {"):supervisor.index("trap cleanup")]
+    assert "usage.tsv" not in cleanup and "USAGE_FILE" not in cleanup
+
+
+def test_bridge_can_read_nodes_written_by_the_web_ui():
+    compose = (PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    bridge = compose[compose.index("\n  vpn-tailscale-bridge:"):compose.index("\n  webui:")]
+
+    assert "- DAC_READ_SEARCH" in bridge
+    assert "./vpn/profiles:/etc/bridge-profiles:ro" in bridge
 
 
 def test_container_dns_has_fallback_resolvers_and_short_timeouts():

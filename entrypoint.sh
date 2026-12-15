@@ -104,36 +104,14 @@ write_resolv_conf() {
     } > /etc/resolv.conf 2>/dev/null || true
 }
 
-profile_has_vpn_config() {
-    local metadata="$1"
-    local directory
-    local mode
-    directory=$(dirname "$metadata")
-    mode=$(sed -n 's/^VPN_TYPE=//p' "$metadata" | head -n1 | tr '[:upper:]' '[:lower:]')
-    case "$mode" in
-        wireguard)
-            [ -f "$directory/wireguard.conf" ]
-            ;;
-        openvpn)
-            [ -f "$directory/openvpn.ovpn" ]
-            ;;
-        ''|auto)
-            [ -f "$directory/wireguard.conf" ] || [ -f "$directory/openvpn.ovpn" ]
-            ;;
-        *)
-            return 1
-            ;;
-    esac
-}
-
-# When the Web UI has created profiles, run the multi-exit-node supervisor.
-# Without profiles, keep the legacy single-profile mode.
+# The multi exit-node supervisor runs by default, also for a single node. It
+# watches the profiles folder, so exit nodes added, switched off or removed in
+# the Web UI take effect without restarting the container. A node configured
+# through .env and ./vpn/wireguard|openvpn keeps working there as "main", with
+# the same files, hostname and Tailscale identity.
+# MULTI_PROFILE_ENABLED=0 in .env goes back to the single-node script below.
 if [ "${MULTI_PROFILE_ENABLED:-1}" != "0" ]; then
-    for profile_metadata in /etc/bridge-profiles/*/profile.env; do
-        if [ -f "$profile_metadata" ] && profile_has_vpn_config "$profile_metadata"; then
-            exec /multi-entrypoint.sh
-        fi
-    done
+    exec /multi-entrypoint.sh
 fi
 
 # Função de limpeza para encerramento gracioso

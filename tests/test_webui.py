@@ -322,7 +322,7 @@ def test_index_renders_multi_profile_status(client, tmp_path, monkeypatch):
     assert response.status_code == 200
     assert b"Portugal" in response.data
     assert b"Exit nodes" in response.data
-    assert b"Devices using this exit node" in response.data
+    assert b"Devices using this bridge" in response.data
 
 
 # ---------------------------------------------------------------- login page

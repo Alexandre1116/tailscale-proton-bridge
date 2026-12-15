@@ -1,3 +1,4 @@
 Flask>=3.1.0,<4
 waitress>=3.0.2,<4
 gunicorn>=23.0.0,<24
+segno>=1.6.1,<2

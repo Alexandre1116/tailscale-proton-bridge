@@ -10,6 +10,9 @@ services:
     cap_add:
       - NET_ADMIN
       - NET_RAW
+      # Exit nodes added in the Web UI are written by its unprivileged user
+      # (mode 600). This lets the bridge read them; it cannot write anything.
+      - DAC_READ_SEARCH
     cap_drop:
       - ALL
     security_opt:
@@ -37,7 +40,7 @@ services:
       # Pastas onde colocará as configurações de VPN (qualquer .conf WireGuard ou .ovpn OpenVPN, de qualquer fornecedor)
       - ./vpn/wireguard:/etc/wireguard:ro
       - ./vpn/openvpn:/etc/openvpn:ro
-      # Perfis multi-localização, cada um com a sua VPN e identidade Tailscale.
+      # Exit nodes, each with its own VPN and Tailscale identity.
       - ./vpn/profiles:/etc/bridge-profiles:ro
       # Opcional: ficheiros root-only para TS_AUTHKEY e credenciais OpenVPN.
       - ./secrets:/run/secrets:ro

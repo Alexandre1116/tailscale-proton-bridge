@@ -4,33 +4,41 @@
 (function () {
   "use strict";
 
-  var previousTraffic = null;
   var lastAnnouncedConnection = null;
   var statusRequestInFlight = false;
+  var chart = null;
 
   function setText(id, value) {
     var el = document.getElementById(id);
     if (el) el.textContent = value;
   }
 
-  function counterValue(value) {
-    try {
-      var parsed = BigInt(String(value));
-      return parsed >= 0n ? parsed : 0n;
-    } catch (error) {
-      return 0n;
-    }
+  function csrfToken() {
+    var el = document.querySelector("[data-csrf-token]");
+    return el ? el.dataset.csrfToken : "";
   }
 
-  function formatBytes(value) {
+  // Speeds are in bytes per second, like the data totals, so the two compare.
+  function axisRate(value) {
+    var text = formatRate(value);
+    return text.replace(".0 ", " ");
+  }
+
+  function formatRate(value) {
+    if (!isFinite(value) || value < 0) value = 0;
     if (value < 1024) return Math.round(value) + " B/s";
     if (value < 1024 * 1024) return (value / 1024).toFixed(1) + " KB/s";
     if (value < 1024 * 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + " MB/s";
-    return (value / (1024 * 1024 * 1024)).toFixed(1) + " GB/s";
+    return (value / (1024 * 1024 * 1024)).toFixed(2) + " GB/s";
   }
 
-  function formatPackets(value) {
-    return new Intl.NumberFormat().format(value) + " packets";
+  function formatData(value) {
+    var n = Number(value);
+    if (!isFinite(n) || n < 0) n = 0;
+    if (n < 1000 * 1000) return (n / 1000).toFixed(0) + " KB";
+    if (n < 1000 * 1000 * 1000) return (n / 1e6).toFixed(1) + " MB";
+    if (n < 1000 * 1000 * 1000 * 1000) return (n / 1e9).toFixed(2) + " GB";
+    return (n / 1e12).toFixed(2) + " TB";
   }
 
   function formatClientCount(value) {
@@ -41,92 +49,162 @@
 
   function resetClientCount(connected) {
     setText("exit-node-client-count", connected ? "--" : "0");
-    setText("exit-node-client-detail", connected ? "Waiting for bridge telemetry" : "No active exit-node sessions");
+    setText("exit-node-client-detail", connected ? "Waiting for bridge telemetry" : "No active sessions");
   }
 
-  function resetTraffic() {
-    ["tailnet-rx-rate", "vpn-tx-rate", "vpn-rx-rate", "tailnet-tx-rate"].forEach(function (id) {
-      setText(id, "--");
-    });
-    ["tailnet-rx-packets", "vpn-tx-packets", "vpn-rx-packets", "tailnet-tx-packets"].forEach(function (id) {
-      setText(id, "-- packets");
-    });
+  // ---- live chart -----------------------------------------------------------
+  // A small canvas line chart. No library: the page's CSP only allows its own
+  // scripts, and a chart this simple is not worth a dependency.
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   }
 
-  function updateTraffic(data, panel) {
-    if (!data.connected || !data.traffic_updated) {
-      previousTraffic = null;
-      panel.classList.remove("flow-ingress", "flow-egress", "flow-return");
-      resetTraffic();
-      return;
-    }
-    var sampleTime = Date.parse(data.traffic_updated);
-    if (!Number.isFinite(sampleTime)) {
-      previousTraffic = null;
-      panel.classList.remove("flow-ingress", "flow-egress", "flow-return");
-      resetTraffic();
-      return;
-    }
-    if (previousTraffic && sampleTime < previousTraffic.sampleTime) return;
-    var hasNewSample = !previousTraffic || sampleTime > previousTraffic.sampleTime;
-    var current = {
-      tailscale_rx_bytes: counterValue(data.tailscale_rx_bytes),
-      tailscale_tx_bytes: counterValue(data.tailscale_tx_bytes),
-      tailscale_rx_packets: counterValue(data.tailscale_rx_packets),
-      tailscale_tx_packets: counterValue(data.tailscale_tx_packets),
-      vpn_rx_bytes: counterValue(data.vpn_rx_bytes),
-      vpn_tx_bytes: counterValue(data.vpn_tx_bytes),
-      vpn_rx_packets: counterValue(data.vpn_rx_packets),
-      vpn_tx_packets: counterValue(data.vpn_tx_packets)
-    };
+  function createChart(canvas) {
+    var ctx = canvas.getContext("2d");
+    var state = { samples: [], width: 0, height: 0, hover: null, windowMs: 5 * 60 * 1000 };
 
-    if (previousTraffic && !hasNewSample) {
-      panel.classList.remove("flow-ingress", "flow-egress", "flow-return");
-      var intervalSeconds = Number(panel.dataset.pollInterval) || 2;
-      if (Date.now() - sampleTime > Math.max(intervalSeconds * 1000 + 2000, 2500)) {
-        previousTraffic = null;
-        resetTraffic();
+    function resize() {
+      var ratio = window.devicePixelRatio || 1;
+      var box = canvas.parentElement.getBoundingClientRect();
+      state.width = Math.max(200, Math.floor(box.width));
+      state.height = Math.max(160, Math.min(280, Math.floor(state.width * 0.28)));
+      canvas.style.width = state.width + "px";
+      canvas.style.height = state.height + "px";
+      canvas.width = Math.floor(state.width * ratio);
+      canvas.height = Math.floor(state.height * ratio);
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      draw();
+    }
+
+    function niceMax(value) {
+      if (value <= 0) return 1024;
+      var exp = Math.pow(1024, Math.floor(Math.log(value) / Math.log(1024)));
+      var scaled = value / exp;
+      var step = scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10;
+      return step * exp;
+    }
+
+    function draw() {
+      var w = state.width, h = state.height;
+      var padL = 76, padR = 12, padT = 10, padB = 24;
+      var plotW = w - padL - padR, plotH = h - padT - padB;
+      ctx.clearRect(0, 0, w, h);
+      var now = state.samples.length ? state.samples[state.samples.length - 1][0] : Date.now();
+      var from = now - state.windowMs;
+      var visible = state.samples.filter(function (p) { return p[0] >= from; });
+      var peak = 0;
+      visible.forEach(function (p) { peak = Math.max(peak, p[1], p[2]); });
+      var top = niceMax(peak * 1.1);
+
+      var line = cssVar("--line-soft") || "#eeebea";
+      var muted = cssVar("--muted") || "#706e6d";
+      ctx.font = "11px " + (cssVar("--font-mono") || "monospace");
+      ctx.textBaseline = "middle";
+      ctx.lineWidth = 1;
+      for (var g = 0; g <= 4; g++) {
+        var y = padT + plotH - (plotH * g) / 4;
+        ctx.strokeStyle = line;
+        ctx.beginPath(); ctx.moveTo(padL, y + 0.5); ctx.lineTo(w - padR, y + 0.5); ctx.stroke();
+        ctx.fillStyle = muted; ctx.textAlign = "right";
+        ctx.fillText(axisRate((top * g) / 4), padL - 8, y);
       }
-      return;
+      ctx.textAlign = "center"; ctx.textBaseline = "top";
+      [0, 0.5, 1].forEach(function (f) {
+        var x = padL + plotW * f;
+        var secs = Math.round((state.windowMs * (1 - f)) / 1000);
+        ctx.fillStyle = muted;
+        ctx.fillText(secs === 0 ? "now" : (secs >= 60 ? (Math.round(secs / 6) / 10) + " min ago" : secs + " s ago"), Math.min(Math.max(x, padL + 18), w - padR - 22), h - padB + 6);
+      });
+
+      function xOf(t) { return padL + plotW * ((t - from) / state.windowMs); }
+      function yOf(v) { return padT + plotH - (plotH * Math.min(v, top)) / top; }
+
+      function series(index, color, fill) {
+        if (visible.length < 2) return;
+        ctx.beginPath();
+        visible.forEach(function (p, i) {
+          var x = xOf(p[0]), y = yOf(p[index]);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+        ctx.lineTo(xOf(visible[visible.length - 1][0]), padT + plotH);
+        ctx.lineTo(xOf(visible[0][0]), padT + plotH);
+        ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+      }
+      series(2, cssVar("--series-tx") || "#8a8785", cssVar("--series-tx-fill") || "rgba(138,135,133,0.12)");
+      series(1, cssVar("--series-rx") || "#4b70cc", cssVar("--series-rx-fill") || "rgba(75,112,204,0.16)");
+
+      if (state.hover !== null && visible.length) {
+        var near = visible.reduce(function (best, p) {
+          return Math.abs(xOf(p[0]) - state.hover) < Math.abs(xOf(best[0]) - state.hover) ? p : best;
+        });
+        ctx.strokeStyle = muted; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(xOf(near[0]) + 0.5, padT); ctx.lineTo(xOf(near[0]) + 0.5, padT + plotH); ctx.stroke();
+        return near;
+      }
+      return null;
     }
 
-    if (!previousTraffic) {
-      previousTraffic = { sampleTime: sampleTime, values: current };
-      resetTraffic();
-      return;
-    }
-
-    var counterReset = Object.keys(current).some(function (key) {
-      return current[key] < previousTraffic.values[key];
+    function setSamples(samples) { state.samples = samples; draw(); }
+    canvas.addEventListener("mousemove", function (event) {
+      var rect = canvas.getBoundingClientRect();
+      state.hover = event.clientX - rect.left;
+      var near = draw();
+      var tip = document.getElementById("chart-tip");
+      if (near && tip) {
+        tip.hidden = false;
+        tip.textContent = new Date(near[0]).toLocaleTimeString() + "  down " + formatRate(near[1]) + "  up " + formatRate(near[2]);
+        tip.style.left = Math.min(Math.max(state.hover - 90, 4), state.width - 200) + "px";
+      }
     });
-    if (counterReset) {
-      previousTraffic = { sampleTime: sampleTime, values: current };
-      panel.classList.remove("flow-ingress", "flow-egress", "flow-return");
-      resetTraffic();
-      return;
+    canvas.addEventListener("mouseleave", function () {
+      state.hover = null; draw();
+      var tip = document.getElementById("chart-tip");
+      if (tip) tip.hidden = true;
+    });
+    window.addEventListener("resize", resize);
+    if (window.matchMedia) {
+      var scheme = window.matchMedia("(prefers-color-scheme: dark)");
+      if (scheme.addEventListener) scheme.addEventListener("change", draw);
     }
+    resize();
+    return { setSamples: setSamples, redraw: draw, resize: resize };
+  }
 
-    var elapsed = Math.max((sampleTime - previousTraffic.sampleTime) / 1000, 0.25);
+  function applyTraffic(data) {
+    var samples = Array.isArray(data.recent) ? data.recent : [];
+    if (chart) chart.setSamples(samples);
+    var empty = document.getElementById("chart-empty");
+    var any = samples.some(function (p) { return p[1] > 0 || p[2] > 0; });
+    if (empty) empty.hidden = any;
 
-    function delta(key) {
-      if (!hasNewSample) return 0n;
-      return current[key] - previousTraffic.values[key];
+    var last = samples.length ? samples[samples.length - 1] : null;
+    // Average of the last few samples, so the number does not jump every tick.
+    var recent = samples.slice(-3);
+    var rx = recent.length ? recent.reduce(function (a, p) { return a + p[1]; }, 0) / recent.length : 0;
+    var tx = recent.length ? recent.reduce(function (a, p) { return a + p[2]; }, 0) / recent.length : 0;
+    setText("rate-rx-now", last ? formatRate(rx) : "--");
+    setText("rate-tx-now", last ? formatRate(tx) : "--");
+
+    var usage = data.usage && data.usage.windows ? data.usage.windows : {};
+    ["30", "60", "90"].forEach(function (days) {
+      var w = usage[days] || { rx: 0, tx: 0, total: 0 };
+      setText("usage-" + days + "-total", formatData(w.total));
+      setText("usage-" + days + "-rx", formatData(w.rx));
+      setText("usage-" + days + "-tx", formatData(w.tx));
+    });
+    if (data.usage && data.usage.since) {
+      setText("usage-since", "Counted through the VPN since " + data.usage.since);
     }
+  }
 
-    setText("tailnet-rx-rate", formatBytes(Number(delta("tailscale_rx_bytes")) / elapsed));
-    setText("tailnet-rx-packets", formatPackets(current.tailscale_rx_packets));
-    setText("vpn-tx-rate", formatBytes(Number(delta("vpn_tx_bytes")) / elapsed));
-    setText("vpn-tx-packets", formatPackets(current.vpn_tx_packets));
-    setText("vpn-rx-rate", formatBytes(Number(delta("vpn_rx_bytes")) / elapsed));
-    setText("vpn-rx-packets", formatPackets(current.vpn_rx_packets));
-    setText("tailnet-tx-rate", formatBytes(Number(delta("tailscale_tx_bytes")) / elapsed));
-    setText("tailnet-tx-packets", formatPackets(current.tailscale_tx_packets));
-
-    panel.classList.remove("flow-ingress", "flow-egress", "flow-return");
-    if (delta("tailscale_rx_packets") > 0n) panel.classList.add("flow-ingress");
-    if (delta("vpn_tx_packets") > 0n) panel.classList.add("flow-egress");
-    if (delta("vpn_rx_packets") > 0n || delta("tailscale_tx_packets") > 0n) panel.classList.add("flow-return");
-    previousTraffic = { sampleTime: sampleTime, values: current };
+  function refreshTraffic() {
+    var panel = document.getElementById("traffic-panel");
+    if (!panel) return;
+    fetch(panel.dataset.trafficUrl, { credentials: "same-origin" })
+      .then(function (res) { if (!res.ok) throw new Error("traffic request failed"); return res.json(); })
+      .then(applyTraffic)
+      .catch(function () { /* the chart keeps its last picture; status shows the problem */ });
   }
 
   function setPill(kind) {
@@ -137,37 +215,38 @@
   }
 
   function applyStatus(data) {
+    var profiles = Array.isArray(data.profiles) ? data.profiles : [];
+    var active = profiles.filter(function (p) { return p.enabled !== false; });
+    var online = active.filter(function (p) { return p.connected; }).length;
     var connected = !!data.connected;
-    var panel = document.getElementById("schematic-panel");
+    var panel = document.getElementById("traffic-panel");
     if (panel) panel.classList.toggle("connected", connected);
-    if (panel) panel.classList.remove("stale");
 
     var stateEl = document.getElementById("tb-state");
-    var protoEl = document.getElementById("tb-proto");
-    if (stateEl) {
-      stateEl.textContent = connected ? "Connected" : (data.auth_url ? "Needs approval" : "Disconnected");
+    var label;
+    if (!active.length) label = profiles.length ? "All switched off" : "No exit nodes";
+    else if (online === active.length) label = "Connected";
+    else if (online > 0) label = online + " of " + active.length + " online";
+    else if (data.auth_url) label = "Needs sign-in";
+    else label = "Disconnected";
+    if (stateEl) stateEl.textContent = label;
+    setPill(online > 0 && online === active.length ? "ok" : (online > 0 || data.auth_url ? "pending" : "off"));
+
+    setText("nodes-online", profiles.length ? online + " of " + active.length : "0");
+    setText("nodes-online-detail", profiles.length
+      ? (profiles.length - active.length ? (profiles.length - active.length) + " switched off" : "All switched on")
+      : "Add one under Exit nodes");
+
+    if (label !== lastAnnouncedConnection) {
+      setText("connection-announcement", "Connection status: " + label);
+      lastAnnouncedConnection = label;
     }
-    setPill(connected ? "ok" : (data.auth_url ? "pending" : "off"));
-    if (protoEl) protoEl.textContent = (data.vpn_mode || "-").toUpperCase();
-
-    var connectionLabel = connected ? "Connected" : (data.auth_url ? "Waiting" : "Disconnected");
-    setText("traffic-live-label", connectionLabel);
-    if (connectionLabel !== lastAnnouncedConnection) {
-      setText("connection-announcement", "Connection status: " + connectionLabel);
-      lastAnnouncedConnection = connectionLabel;
-    }
-
-    var nodeIp = connected && data.tailscale_ip ? data.tailscale_ip : "not connected";
-    setText("node-ip", nodeIp);
-    setText("node-ip-mobile", nodeIp);
-
-    setText("status-detail-text",
-      data.last_updated ? ("Last checked: " + data.last_updated) : "No status data yet.");
+    setText("status-detail-text", data.last_updated ? ("Last checked: " + data.last_updated) : "No status data yet.");
 
     var hasClientCount = data.exit_node_clients !== null && data.exit_node_clients !== undefined;
     if (connected && hasClientCount && Number.isSafeInteger(Number(data.exit_node_clients)) && Number(data.exit_node_clients) >= 0) {
       setText("exit-node-client-count", formatClientCount(data.exit_node_clients));
-      setText("exit-node-client-detail", "Active sessions observed by the bridge");
+      setText("exit-node-client-detail", "Active sessions seen by the bridge");
     } else {
       resetClientCount(connected);
     }
@@ -175,16 +254,21 @@
     var strip = document.getElementById("action-strip");
     var link = document.getElementById("action-strip-link");
     if (strip && link) {
-      if (!connected && data.auth_url) {
-        link.href = data.auth_url;
+      var waiting = profiles.filter(function (p) { return p.auth_url; })[0];
+      if (waiting && !addFlowActive()) {
+        link.href = waiting.auth_url;
         strip.hidden = false;
       } else {
         strip.hidden = true;
       }
     }
-    if (panel) updateTraffic(data, panel);
     applyProfileStatus(data);
   }
+
+  var STATE_TEXT = {
+    connected: "Connected", pending: "Waiting for sign-in", starting: "Starting", degraded: "Unstable",
+    error: "Problem", stopped: "Off", incomplete: "Needs a VPN file", "new": "Starting"
+  };
 
   function applyProfileStatus(data) {
     var rows = document.querySelectorAll("[data-profile-id]");
@@ -193,19 +277,43 @@
     data.profiles.forEach(function (profile) { byId[profile.id] = profile; });
     rows.forEach(function (row) {
       var profile = byId[row.dataset.profileId];
-      if (!profile) return;
+      var enabled = row.dataset.enabled !== "0";
       var state = row.querySelector(".runtime-state");
       var ip = row.querySelector(".runtime-ip");
+      var text = profile ? (STATE_TEXT[profile.state] || profile.state || "Waiting") : (enabled ? "Starting" : "Off");
+      if (profile && profile.enabled === false) text = "Off";
       if (state) {
-        state.textContent = profile.connected ? "Connected" : (profile.state || "Waiting");
-        state.className = "runtime-state " + (profile.connected ? "state-ok" : "state-off");
+        state.textContent = text;
+        state.className = "runtime-state " + (profile && profile.connected ? "state-ok" : (profile && (profile.state === "pending" || profile.state === "error") ? "state-wait" : "state-off"));
       }
-      if (ip) ip.textContent = profile.tailscale_ip || "not connected";
+      if (ip) ip.textContent = (profile && profile.tailscale_ip) || "not connected";
+
+      // Cards on the Exit nodes tab.
+      var chip = row.querySelector(".node-chip");
+      if (chip) {
+        chip.textContent = text;
+        chip.className = "chip node-chip" + (profile && profile.connected ? " ok" : (profile && profile.state === "error" ? " error" : (profile && profile.state === "pending" ? " available" : "")));
+      }
+      var nodeIp = row.querySelector(".node-ip");
+      if (nodeIp) nodeIp.textContent = (profile && profile.tailscale_ip) || "";
+      var message = row.querySelector(".node-message");
+      if (message) {
+        var detail = profile && profile.error ? profile.error : "";
+        message.textContent = detail;
+        message.hidden = !detail;
+      }
+      var sign = row.querySelector(".node-signin");
+      if (sign) {
+        var url = profile && profile.auth_url;
+        sign.hidden = !url;
+        var a = sign.querySelector(".node-signin-link");
+        if (a && url) a.href = url;
+      }
     });
   }
 
   function refreshStatus() {
-    var el = document.getElementById("schematic-panel");
+    var el = document.getElementById("traffic-panel");
     if (!el) return;
     if (statusRequestInFlight) return;
     statusRequestInFlight = true;
@@ -222,19 +330,13 @@
       })
       .then(applyStatus)
       .catch(function () {
-        el.classList.remove("connected", "flow-ingress", "flow-egress", "flow-return");
-        previousTraffic = null;
         setText("tb-state", "Unavailable");
-        setText("traffic-live-label", "Unavailable");
-        setText("node-ip", "not connected");
-        setText("node-ip-mobile", "not connected");
+        setText("nodes-online", "--");
         setText("status-detail-text", "Unable to read bridge status.");
         resetClientCount(true);
         setText("connection-announcement", "Connection status: unavailable");
         lastAnnouncedConnection = "Unavailable";
-        resetTraffic();
         setPill("off");
-        el.classList.add("stale");
         var strip = document.getElementById("action-strip");
         if (strip) strip.hidden = true;
       })
@@ -242,15 +344,20 @@
         clearTimeout(timeoutId);
         statusRequestInFlight = false;
       });
+    refreshTraffic();
   }
 
   function initStatusPolling() {
-    var panel = document.getElementById("schematic-panel");
+    var panel = document.getElementById("traffic-panel");
     if (!panel) return;
+    var canvas = document.getElementById("traffic-chart");
+    if (canvas) chart = createChart(canvas);
     refreshStatus();
     var interval = Number(panel.dataset.pollInterval);
     if (!Number.isSafeInteger(interval) || interval < 1 || interval > 2147483) interval = 2;
-    setInterval(refreshStatus, interval * 1000);
+    setInterval(function () { if (!document.hidden) refreshStatus(); }, interval * 1000);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) refreshStatus(); });
+    window.addEventListener("hashchange", function () { if (chart) setTimeout(chart.resize, 0); });
   }
 
   function initTabs() {
@@ -509,6 +616,243 @@
     window.setInterval(refresh, 300000);
   }
 
+  // ---- exit nodes: switch on/off and the add flow -------------------------------
+  var addState = { id: null, name: "", poll: null, cancelled: false };
+
+  function addFlowActive() { return !!addState.id; }
+
+  function postJson(url, body) {
+    return fetch(url, {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new Error(data.error || "Something went wrong.");
+        return data;
+      });
+    });
+  }
+
+  function initNodeSwitches() {
+    document.addEventListener("change", function (event) {
+      var input = event.target;
+      if (!input.classList || !input.classList.contains("node-toggle")) return;
+      var card = input.closest("[data-node-id]");
+      if (!card) return;
+      var wanted = input.checked;
+      input.disabled = true;
+      postJson("/api/nodes/" + encodeURIComponent(card.dataset.nodeId) + "/enabled", { enabled: wanted })
+        .then(function () {
+          card.dataset.enabled = wanted ? "1" : "0";
+          var chip = card.querySelector(".node-chip");
+          if (chip) { chip.textContent = wanted ? "Starting" : "Switching off"; chip.className = "chip node-chip"; }
+          setTimeout(refreshStatus, 1500);
+        })
+        .catch(function (error) {
+          input.checked = !wanted;
+          var message = card.querySelector(".node-message");
+          if (message) { message.textContent = error.message; message.hidden = false; }
+        })
+        .then(function () { input.disabled = false; });
+    });
+  }
+
+  function showAddStep(n) {
+    document.querySelectorAll("[data-add-step]").forEach(function (el) { el.hidden = el.dataset.addStep !== String(n); });
+    document.querySelectorAll("[data-pill]").forEach(function (el) {
+      var p = Number(el.dataset.pill);
+      el.classList.toggle("active", p === n);
+      el.classList.toggle("done", p < n);
+    });
+  }
+
+  function stopAddPolling() {
+    if (addState.poll) { clearInterval(addState.poll); addState.poll = null; }
+  }
+
+  function resetAddFlow() {
+    stopAddPolling();
+    addState = { id: null, name: "", poll: null, cancelled: false };
+    var panel = document.getElementById("add-node");
+    if (panel) panel.hidden = true;
+    ["new-node-name", "new-node-user", "new-node-pass", "signin-authkey"].forEach(function (id) {
+      var el = document.getElementById(id); if (el) el.value = "";
+    });
+    var file = document.getElementById("new-node-file"); if (file) file.value = "";
+    var label = document.querySelector("#new-node-drop .dz-label");
+    if (label) label.textContent = "Drop a .conf or .ovpn file here, or click to choose one";
+    var creds = document.getElementById("new-node-creds"); if (creds) creds.hidden = true;
+    ["add-error", "signin-error"].forEach(function (id) { var el = document.getElementById(id); if (el) el.hidden = true; });
+    var options = document.getElementById("signin-options"); if (options) options.hidden = true;
+    var wait = document.getElementById("signin-wait"); if (wait) wait.hidden = false;
+    showAddStep(1);
+  }
+
+  function showError(id, message) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = !message;
+  }
+
+  function watchNode() {
+    stopAddPolling();
+    var started = Date.now();
+    var shownUrl = "";
+    addState.poll = setInterval(function () {
+      fetch(document.getElementById("tab-exit-nodes").dataset.statusUrl, { credentials: "same-origin" })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          var node = (data.profiles || []).filter(function (p) { return p.id === addState.id; })[0];
+          if (!node) {
+            if (Date.now() - started > 90000) showError("signin-error", "The bridge has not picked up this exit node. Check that the bridge container is running, then try again.");
+            return;
+          }
+          if (node.connected) {
+            stopAddPolling();
+            setText("done-node-name", addState.name);
+            setText("done-node-ip", node.tailscale_ip || "");
+            showAddStep(3);
+            return;
+          }
+          if (node.state === "error") {
+            setText("signin-wait-text", "That did not work.");
+            showError("signin-error", node.error || "The exit node could not start.");
+            return;
+          }
+          showError("signin-error", "");
+          if (node.auth_url) {
+            var options = document.getElementById("signin-options");
+            var wait = document.getElementById("signin-wait");
+            if (options && options.hidden) {
+              options.hidden = false;
+              if (wait) wait.hidden = true;
+            }
+            if (node.auth_url !== shownUrl) {
+              shownUrl = node.auth_url;
+              var link = document.getElementById("signin-link");
+              if (link) link.href = node.auth_url;
+              var qr = document.getElementById("signin-qr");
+              if (qr) qr.src = "/api/nodes/" + encodeURIComponent(addState.id) + "/qr.svg?u=" + Date.now();
+            }
+          } else if (node.state === "starting" || node.state === "new") {
+            setText("signin-wait-text", "Connecting to the VPN\u2026");
+          }
+        })
+        .catch(function () { /* try again on the next tick */ });
+    }, 1500);
+  }
+
+  function removeNodeQuietly(id) {
+    var body = new URLSearchParams();
+    body.set("csrf_token", csrfToken());
+    body.set("profile_id", id);
+    return fetch("/profile/delete", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() });
+  }
+
+  function initAddNode() {
+    var panel = document.getElementById("add-node");
+    if (!panel) return;
+    var openers = [document.getElementById("add-node-open")].concat(Array.prototype.slice.call(document.querySelectorAll("[data-add-open]")));
+    openers.forEach(function (btn) {
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        resetAddFlow();
+        panel.hidden = false;
+        var name = document.getElementById("new-node-name"); if (name) name.focus();
+        panel.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+
+    var fileInput = document.getElementById("new-node-file");
+    var drop = document.getElementById("new-node-drop");
+    function chosen() {
+      var file = fileInput.files && fileInput.files[0];
+      var label = drop.querySelector(".dz-label");
+      if (!file) return;
+      label.textContent = file.name;
+      var creds = document.getElementById("new-node-creds");
+      if (creds) creds.hidden = !/\.ovpn$/i.test(file.name);
+      var name = document.getElementById("new-node-name");
+      if (name && !name.value) name.value = file.name.replace(/\.(conf|ovpn)$/i, "").replace(/[_-]+/g, " ").slice(0, 40);
+    }
+    if (fileInput) fileInput.addEventListener("change", chosen);
+    if (drop) {
+      drop.addEventListener("click", function () { fileInput.click(); });
+      ["dragenter", "dragover"].forEach(function (evt) {
+        drop.addEventListener(evt, function (e) { e.preventDefault(); drop.classList.add("dragover"); });
+      });
+      ["dragleave", "drop"].forEach(function (evt) {
+        drop.addEventListener(evt, function (e) { e.preventDefault(); drop.classList.remove("dragover"); });
+      });
+      drop.addEventListener("drop", function (e) {
+        if (e.dataTransfer && e.dataTransfer.files.length) { fileInput.files = e.dataTransfer.files; chosen(); }
+      });
+    }
+
+    var cont = document.getElementById("add-continue");
+    if (cont) cont.addEventListener("click", function () {
+      var name = document.getElementById("new-node-name").value.trim();
+      var file = fileInput.files && fileInput.files[0];
+      if (!name) { showError("add-error", "Give the exit node a name."); return; }
+      if (!file) { showError("add-error", "Choose the VPN file first."); return; }
+      showError("add-error", "");
+      cont.disabled = true;
+      var form = new FormData();
+      form.set("name", name);
+      form.set("vpn_file", file);
+      form.set("vpn_user", document.getElementById("new-node-user").value);
+      form.set("vpn_password", document.getElementById("new-node-pass").value);
+      fetch(document.getElementById("tab-exit-nodes").dataset.nodesUrl, {
+        method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrfToken() }, body: form
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) throw new Error(data.error || "Could not add the exit node.");
+          return data;
+        });
+      }).then(function (node) {
+        addState.id = node.id;
+        addState.name = node.name;
+        setText("signin-node-name", node.name);
+        setText("signin-wait-text", "Connecting to the VPN\u2026");
+        showAddStep(2);
+        watchNode();
+      }).catch(function (error) {
+        showError("add-error", error.message);
+      }).then(function () { cont.disabled = false; });
+    });
+
+    document.querySelectorAll("[data-add-cancel]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var id = addState.id;
+        resetAddFlow();
+        if (id) removeNodeQuietly(id).then(function () { window.location.reload(); });
+      });
+    });
+
+    var send = document.getElementById("signin-authkey-send");
+    if (send) send.addEventListener("click", function () {
+      var key = document.getElementById("signin-authkey").value.trim();
+      if (!key) { showError("signin-error", "Paste an auth key first."); return; }
+      send.disabled = true;
+      // The key is saved with the node; that restarts only this node, which then
+      // signs in by itself without any link.
+      postJson("/api/nodes/" + encodeURIComponent(addState.id) + "/authkey", { authkey: key })
+        .then(function () {
+          showError("signin-error", "");
+          var options = document.getElementById("signin-options"); if (options) options.hidden = true;
+          var wait = document.getElementById("signin-wait"); if (wait) wait.hidden = false;
+          setText("signin-wait-text", "Signing in with your key\u2026");
+        })
+        .catch(function (error) { showError("signin-error", error.message); })
+        .then(function () { send.disabled = false; });
+    });
+
+    var finish = document.getElementById("add-finish");
+    if (finish) finish.addEventListener("click", function () { window.location.reload(); });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     initTabs();
     initStatusPolling();
@@ -518,5 +862,7 @@
     initMethodCards();
     initWizard();
     initUpdater();
+    initNodeSwitches();
+    initAddNode();
   });
 })();
