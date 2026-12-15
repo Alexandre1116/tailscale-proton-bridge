@@ -140,20 +140,29 @@ def prepare_state_dir():
 
 
 def prepare_profiles_dir():
-    """Let the Web UI user create exit nodes in ./vpn/profiles.
+    """Let the Web UI user write what the setup wizard and Exit nodes tab save.
 
-    The directory is created by Docker as root. The Web UI runs as an
-    unprivileged user and needs to write there; this service runs as root and
-    already has the project mounted.
+    Docker creates the bind-mounted folders as root, and a fresh clone has a
+    root-owned .env. The Web UI runs unprivileged, so on a first run it could
+    not save the VPN file or the settings. This service runs as root and has
+    the project mounted, so it hands those paths over.
     """
-    directory = os.path.join(WORKSPACE, "vpn", "profiles")
-    if not os.path.isdir(directory):
-        return
-    try:
-        os.chown(directory, STATE_UID, STATE_GID)
-        os.chmod(directory, 0o755)
-    except (AttributeError, OSError) as exc:
-        print(f"Warning: could not share {directory} with the Web UI: {exc}", flush=True)
+    for parts, mode in ((("vpn", "profiles"), 0o755), (("vpn", "wireguard"), 0o755), (("vpn", "openvpn"), 0o755)):
+        directory = os.path.join(WORKSPACE, *parts)
+        if not os.path.isdir(directory):
+            continue
+        try:
+            os.chown(directory, STATE_UID, STATE_GID)
+            os.chmod(directory, mode)
+        except (AttributeError, OSError) as exc:
+            print(f"Warning: could not share {directory} with the Web UI: {exc}", flush=True)
+    env_file = os.path.join(WORKSPACE, ".env")
+    if os.path.isfile(env_file):
+        try:
+            os.chown(env_file, STATE_UID, STATE_GID)
+            os.chmod(env_file, 0o600)
+        except (AttributeError, OSError) as exc:
+            print(f"Warning: could not share {env_file} with the Web UI: {exc}", flush=True)
 
 
 def write_state(state):
