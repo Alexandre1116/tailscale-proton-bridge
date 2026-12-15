@@ -20,11 +20,14 @@ from urllib.request import Request, urlopen
 WORKSPACE = os.environ.get("UPDATE_WORKSPACE", "/workspace")
 STATE_PATH = os.environ.get("UPDATE_STATE_PATH", "/state/state.json")
 REQUEST_PATH = os.environ.get("UPDATE_REQUEST_PATH", "/state/request.json")
-REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "Alexandre1116/tailscale-proton-bridge")
+REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "Alexandre1116/tailscale-vpn-bridge")
 POLL_INTERVAL = max(int(os.environ.get("UPDATE_POLL_INTERVAL", "30")), 5)
 # The Web UI runs unprivileged; it must read state.json and write request.json.
 STATE_UID = int(os.environ.get("UPDATE_STATE_UID", "100"))
 STATE_GID = int(os.environ.get("UPDATE_STATE_GID", "101"))
+# The name predates the rename to Tailscale VPN Bridge. Keep it: an update is
+# started by the OLD updater and collected by the NEW one, and they must agree
+# on the helper container's name or the result of the update is never recorded.
 UPDATE_HELPER = os.environ.get("UPDATE_HELPER_NAME", "protonvpn-tailscale-update-helper")
 TAG_RE = re.compile(r"^v?[0-9]+(?:\.[0-9]+){2}(?:[-.][0-9A-Za-z.-]+)?$")
 VERSION_RE = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$")
@@ -67,7 +70,7 @@ def fetch_latest_release():
         f"https://api.github.com/repos/{REPOSITORY}/releases/latest",
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": "tailscale-proton-bridge-updater",
+            "User-Agent": "tailscale-vpn-bridge-updater",
         },
     )
     try:
@@ -89,7 +92,7 @@ def fetch_latest_release():
 def default_state():
     env = read_dotenv()
     return {
-        "current_version": env.get("APP_VERSION", os.environ.get("APP_VERSION", "v0.2.2")),
+        "current_version": env.get("APP_VERSION", os.environ.get("APP_VERSION", "v1.0.0")),
         "latest_version": None,
         "latest_name": None,
         "release_url": None,
@@ -134,6 +137,23 @@ def prepare_state_dir():
         os.chmod(state_dir, 0o770)
     except (AttributeError, OSError) as exc:
         print(f"Warning: could not share {state_dir} with the Web UI: {exc}", flush=True)
+
+
+def prepare_profiles_dir():
+    """Let the Web UI user create exit nodes in ./vpn/profiles.
+
+    The directory is created by Docker as root. The Web UI runs as an
+    unprivileged user and needs to write there; this service runs as root and
+    already has the project mounted.
+    """
+    directory = os.path.join(WORKSPACE, "vpn", "profiles")
+    if not os.path.isdir(directory):
+        return
+    try:
+        os.chown(directory, STATE_UID, STATE_GID)
+        os.chmod(directory, 0o755)
+    except (AttributeError, OSError) as exc:
+        print(f"Warning: could not share {directory} with the Web UI: {exc}", flush=True)
 
 
 def write_state(state):
@@ -344,6 +364,7 @@ def scheduled_check_due(state, env):
 
 def main():
     prepare_state_dir()
+    prepare_profiles_dir()
     state = read_state()
     write_state(state)
     # Populate the banner soon after startup; subsequent automatic checks are

@@ -1,110 +1,246 @@
 {% extends "base.html" %}
-{% block title %}Configuration &mdash; Tailscale &harr; Proton VPN{% endblock %}
+{% block title %}Tailscale VPN Bridge{% endblock %}
 {% block content %}
 
-<div class="panel profiles-panel">
-  <h2>Exit node profiles</h2>
-  <p class="lede">Each profile becomes a separate Tailscale exit node. Save the profile, then restart the bridge.</p>
-
-  {% for profile in profiles %}
-  <form class="profile-card" method="post" action="{{ url_for('save_profile') }}" enctype="multipart/form-data">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="profile_id" value="{{ profile.id }}">
-    <div class="profile-heading">
-      <div>
-        <h3>{{ profile.name }}</h3>
-        <span class="profile-id">{{ profile.id }}</span>
-      </div>
-      <span class="profile-state {{ 'state-ok' if profile.status.connected else 'state-off' }}">
-        {{ 'Connected' if profile.status.connected else (profile.status.state or 'Not running') }}
-      </span>
+<section class="tab-panel" id="tab-overview" data-panel="overview">
+  <div class="page-head">
+    <div>
+      <h1>Overview</h1>
+      <p class="muted">What this bridge is carrying right now, and how much it has carried.</p>
     </div>
+    <span class="status-pill" id="status-pill"><span class="pill-dot"></span><span id="tb-state">Checking</span></span>
+  </div>
 
-    <div class="profile-fields">
-      <div>
-        <label>Display name</label>
-        <input type="text" name="profile_name" value="{{ profile.name }}" required>
-      </div>
-      <div>
-        <label>VPN protocol</label>
-        <select name="profile_vpn_type">
-          <option value="auto" {% if profile.vpn_type == 'auto' %}selected{% endif %}>Automatic</option>
-          <option value="wireguard" {% if profile.vpn_type == 'wireguard' %}selected{% endif %}>WireGuard</option>
-          <option value="openvpn" {% if profile.vpn_type == 'openvpn' %}selected{% endif %}>OpenVPN</option>
-        </select>
-      </div>
-      <div>
-        <label>Tailscale hostname</label>
-        <input type="text" name="profile_hostname" value="{{ profile.ts_hostname }}" required>
-      </div>
-      <div>
-        <label>Extra Tailscale arguments</label>
-        <input type="text" name="profile_ts_extra_args" value="{{ profile.ts_extra_args }}">
+  <div class="cards">
+    <div class="card stat"><span class="stat-label">Exit nodes online</span><strong id="nodes-online">--</strong><small id="nodes-online-detail">Waiting for the bridge</small></div>
+    <div class="card stat"><span class="stat-label">Devices using this bridge</span><strong id="exit-node-client-count">--</strong><small id="exit-node-client-detail">Waiting for bridge telemetry</small></div>
+    <div class="card stat"><span class="stat-label">Download now</span><strong id="rate-rx-now">--</strong><small>through the VPN</small></div>
+    <div class="card stat"><span class="stat-label">Upload now</span><strong id="rate-tx-now">--</strong><small>through the VPN</small></div>
+  </div>
+
+  <div class="card traffic-panel" id="traffic-panel"
+       data-status-url="{{ url_for('api_status') }}"
+       data-traffic-url="{{ url_for('api_traffic') }}"
+       data-poll-interval="{{ status_update_interval }}">
+    <div class="card-head">
+      <h2>Live traffic</h2>
+      <div class="legend">
+        <span><i class="swatch rx"></i>Download</span>
+        <span><i class="swatch tx"></i>Upload</span>
+        <span class="muted mono small" id="traffic-window">last 5 minutes</span>
       </div>
     </div>
+    <div class="chart-wrap">
+      <canvas id="traffic-chart" aria-label="Live download and upload speed through the VPN" role="img"></canvas>
+      <div class="chart-empty" id="chart-empty" hidden>No traffic yet. The chart fills in as devices use an exit node.</div>
+      <div class="chart-tip" id="chart-tip" hidden></div>
+    </div>
+    <p class="muted small status-line" id="status-detail-text">Checking status&hellip;</p>
+    <span class="sr-only" id="connection-announcement" role="status" aria-live="polite"></span>
+  </div>
 
-    <div class="profile-uploads">
-      <label>WireGuard config <span class="hint">{{ 'uploaded' if profile.wireguard else 'missing' }}</span></label>
-      <input type="file" name="profile_wg_conf" accept=".conf">
-      <label>OpenVPN config <span class="hint">{{ 'uploaded' if profile.openvpn else 'missing' }}</span></label>
-      <input type="file" name="profile_ovpn_conf" accept=".ovpn">
-      <label>OpenVPN credentials <span class="hint">{{ 'uploaded' if profile.credentials else 'optional' }}</span></label>
-      <input type="file" name="profile_ovpn_creds" accept=".txt">
+  <div class="card" id="usage-panel">
+    <div class="card-head">
+      <h2>Data used</h2>
+      <span class="muted small" id="usage-since">Counted through the VPN, downloads plus uploads</span>
+    </div>
+    <div class="usage-grid">
+      {% for days in (30, 60, 90) %}
+      <div class="usage-cell">
+        <span class="stat-label">Last {{ days }} days</span>
+        <strong class="usage-total" id="usage-{{ days }}-total">-- GB</strong>
+        <small class="muted"><span id="usage-{{ days }}-rx">--</span> down &middot; <span id="usage-{{ days }}-tx">--</span> up</small>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% if profiles %}
+  <div class="card" id="profile-runtime-panel">
+    <div class="card-head"><h2>Exit nodes</h2><a class="btn small" href="#exit-nodes">Manage</a></div>
+    <div class="table" id="profile-runtime-list">
+      <div class="tr th"><span>Name</span><span>State</span><span>Tailscale IP</span></div>
+      {% for profile in profiles %}
+      <div class="tr" data-profile-id="{{ profile.id }}">
+        <span><strong>{{ profile.name }}</strong><small class="muted mono">{{ profile.ts_hostname }}</small></span>
+        <span class="runtime-state">{{ profile.status.state or 'Waiting' }}</span>
+        <span class="runtime-ip mono">{{ profile.status.tailscale_ip or 'not connected' }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<section class="tab-panel" id="tab-exit-nodes" data-panel="exit-nodes" hidden
+         data-csrf-token="{{ csrf_token }}"
+         data-nodes-url="{{ url_for('api_create_node') }}"
+         data-status-url="{{ url_for('api_status') }}">
+  <div class="page-head">
+    <div>
+      <h1>Exit nodes</h1>
+      <p class="muted">Each exit node is one VPN connection that shows up in your Tailscale network. Switch one off to stop using it, without losing its setup.</p>
+    </div>
+    <button type="button" class="btn primary" id="add-node-open">Add exit node</button>
+  </div>
+
+  <div class="card add-node" id="add-node" hidden>
+    <div class="steps-rail" aria-hidden="true">
+      <span class="step-pill active" data-pill="1"><b>1</b> VPN file</span>
+      <span class="step-pill" data-pill="2"><b>2</b> Sign in to Tailscale</span>
+      <span class="step-pill" data-pill="3"><b>3</b> Done</span>
     </div>
 
-    <div class="profile-secrets">
-      <label>Tailscale auth key <span class="hint">{{ '(set. Leave blank to keep it)' if profile.ts_authkey_set else '(recommended for automatic startup)' }}</span></label>
-      <input type="password" name="profile_ts_authkey" autocomplete="new-password">
-      <label>Proton OpenVPN username <span class="hint">{{ '(set. Leave blank to keep it)' if profile.protonvpn_user_set else '' }}</span></label>
-      <input type="text" name="profile_protonvpn_user" autocomplete="off">
-      <label>Proton OpenVPN password <span class="hint">{{ '(set. Leave blank to keep it)' if profile.protonvpn_password_set else '' }}</span></label>
-      <input type="password" name="profile_protonvpn_password" autocomplete="new-password">
+    <div class="add-step" data-add-step="1">
+      <h2>Choose the VPN this exit node will use</h2>
+      <p class="muted">Download a WireGuard (<code>.conf</code>) or OpenVPN (<code>.ovpn</code>) file from your VPN provider's website, then drop it here. Any provider works.</p>
+      <label for="new-node-name">Name</label>
+      <input id="new-node-name" type="text" maxlength="60" placeholder="Portugal, Germany, Home server..." autocomplete="off">
+      <p class="hint">This is how it appears here and in the Tailscale device list.</p>
+      <label>VPN file</label>
+      <div class="dropzone" id="new-node-drop"><span class="dz-label">Drop a .conf or .ovpn file here, or click to choose one</span><input type="file" id="new-node-file" accept=".conf,.ovpn"></div>
+      <div class="vpn-creds" id="new-node-creds" hidden>
+        <p class="muted small">This OpenVPN file needs the username and password your provider gave you for OpenVPN. They are often different from your account login. Leave empty if the file already includes them.</p>
+        <div class="grid2">
+          <div><label for="new-node-user">OpenVPN username</label><input id="new-node-user" type="text" autocomplete="off"></div>
+          <div><label for="new-node-pass">OpenVPN password</label><input id="new-node-pass" type="password" autocomplete="new-password"></div>
+        </div>
+      </div>
+      <p class="form-error" id="add-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn primary" id="add-continue">Continue</button>
+        <button type="button" class="btn subtle" data-add-cancel>Cancel</button>
+      </div>
     </div>
 
-    <div class="actions">
-      <button type="submit" class="btn">Save profile</button>
+    <div class="add-step" data-add-step="2" hidden>
+      <h2>Sign in to Tailscale</h2>
+      <p class="muted">The VPN is connecting. Choose how you want to add <strong id="signin-node-name"></strong> to your Tailscale account.</p>
+      <div class="signin-wait" id="signin-wait"><span class="spinner"></span><span id="signin-wait-text">Connecting to the VPN&hellip;</span></div>
+      <div class="signin-options" id="signin-options" hidden>
+        <div class="option">
+          <div class="option-head"><span class="option-n">A</span><div><strong>Open the sign-in page</strong><span class="muted small">Quickest on this device.</span></div></div>
+          <a class="btn primary" id="signin-link" href="#" target="_blank" rel="noopener">Open Tailscale sign-in</a>
+        </div>
+        <div class="option">
+          <div class="option-head"><span class="option-n">B</span><div><strong>Scan with your phone</strong><span class="muted small">Point your phone's camera at the code, then sign in.</span></div></div>
+          <img class="qr" id="signin-qr" alt="QR code for the Tailscale sign-in page" width="168" height="168">
+        </div>
+        <div class="option">
+          <div class="option-head"><span class="option-n">C</span><div><strong>Use an auth key</strong><span class="muted small">For when you cannot open a page. Create one in the Tailscale admin console under Settings, Keys.</span></div></div>
+          <div class="authkey-row">
+            <input id="signin-authkey" type="password" placeholder="tskey-auth-..." autocomplete="new-password">
+            <button type="button" class="btn" id="signin-authkey-send">Use key</button>
+          </div>
+        </div>
+      </div>
+      <p class="form-error" id="signin-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn subtle" data-add-cancel>Cancel and remove this node</button>
+      </div>
     </div>
-  </form>
-  <form class="profile-delete" method="post" action="{{ url_for('delete_profile') }}" data-confirm="Remove this profile and its VPN credentials?">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="profile_id" value="{{ profile.id }}">
-    <button type="submit" class="btn ghost">Remove {{ profile.id }}</button>
-  </form>
-  {% endfor %}
 
-  <form class="profile-card profile-new" method="post" action="{{ url_for('save_profile') }}" enctype="multipart/form-data">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <h3>Add profile</h3>
-    <div class="profile-fields">
-      <div><label>Profile id <span class="hint">lowercase, numbers, hyphens</span></label><input type="text" name="profile_id" pattern="[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?" required></div>
-      <div><label>Display name</label><input type="text" name="profile_name" placeholder="Portugal" required></div>
-      <div><label>Tailscale hostname</label><input type="text" name="profile_hostname" placeholder="protonvpn-portugal" required></div>
-      <div><label>VPN protocol</label><select name="profile_vpn_type"><option value="auto">Automatic</option><option value="wireguard">WireGuard</option><option value="openvpn">OpenVPN</option></select></div>
-      <div><label>Extra Tailscale arguments</label><input type="text" name="profile_ts_extra_args"></div>
+    <div class="add-step" data-add-step="3" hidden>
+      <h2>Exit node connected</h2>
+      <p class="muted"><strong id="done-node-name"></strong> is online as <span class="mono" id="done-node-ip"></span>.</p>
+      <div class="notice">
+        <strong>One last thing in Tailscale.</strong> Open the <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener">Machines page</a>, find this node, choose Edit route settings and tick <em>Use as exit node</em>. After that, any device on your tailnet can pick it as its exit node.
+      </div>
+      <div class="actions"><button type="button" class="btn primary" id="add-finish">Done</button></div>
     </div>
-    <div class="profile-uploads">
-      <label>WireGuard config</label><input type="file" name="profile_wg_conf" accept=".conf">
-      <label>OpenVPN config</label><input type="file" name="profile_ovpn_conf" accept=".ovpn">
-      <label>OpenVPN credentials</label><input type="file" name="profile_ovpn_creds" accept=".txt">
-    </div>
-    <div class="profile-secrets">
-      <label>Tailscale auth key</label><input type="password" name="profile_ts_authkey" autocomplete="new-password">
-      <label>Proton OpenVPN username</label><input type="text" name="profile_protonvpn_user" autocomplete="off">
-      <label>Proton OpenVPN password</label><input type="password" name="profile_protonvpn_password" autocomplete="new-password">
-    </div>
-    <div class="actions"><button type="submit" class="btn">Add profile</button></div>
-  </form>
-</div>
+  </div>
 
-<div class="panel config-panel">
-  <h2>Configuration</h2>
-  <p class="lede">Changes made here update the legacy single-profile configuration. When profiles exist above, this section is ignored. Restart both containers after saving to apply changes.</p>
+  <div id="node-list">
+    {% for profile in profiles %}
+    <div class="card node-card" data-node-id="{{ profile.id }}" data-profile-id="{{ profile.id }}" data-enabled="{{ '1' if profile.enabled else '0' }}">
+      <div class="node-main">
+        <div class="node-title">
+          <h2>{{ profile.name }}</h2>
+          <span class="muted mono small">{{ profile.ts_hostname }}{% if profile.vpn_type and profile.vpn_type != 'auto' %} &middot; {{ profile.vpn_type|upper }}{% endif %}</span>
+        </div>
+        <div class="node-state">
+          <span class="chip node-chip" data-state="">{{ profile.status.state or ('Off' if not profile.enabled else 'Starting') }}</span>
+          <span class="mono small muted node-ip">{{ profile.status.tailscale_ip or '' }}</span>
+        </div>
+        <label class="switch" title="Switch this exit node on or off">
+          <input type="checkbox" class="node-toggle" {% if profile.enabled %}checked{% endif %} aria-label="Switch {{ profile.name }} on or off">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <p class="node-message small" hidden></p>
+      <div class="node-signin" hidden>
+        <span class="small">This exit node is waiting for you to sign in to Tailscale.</span>
+        <a class="btn small primary node-signin-link" href="#" target="_blank" rel="noopener">Open sign-in page</a>
+      </div>
+      <details class="node-more">
+        <summary class="small">Details</summary>
+        {% if profile.legacy %}
+        <p class="muted small">This is the exit node set up in Settings (the <code>.env</code> file and the <code>vpn</code> folder). Change its VPN file, name or auth key there. Switching it off keeps all of that.</p>
+        {% else %}
+        <form class="profile-card" method="post" action="{{ url_for('save_profile') }}" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="profile_id" value="{{ profile.id }}">
+          <div class="grid2">
+            <div><label>Display name</label><input type="text" name="profile_name" value="{{ profile.name }}" required></div>
+            <div><label>Tailscale device name</label><input type="text" name="profile_hostname" value="{{ profile.ts_hostname }}" required></div>
+            <div><label>VPN protocol</label>
+              <select name="profile_vpn_type">
+                <option value="auto" {% if profile.vpn_type == 'auto' %}selected{% endif %}>Automatic</option>
+                <option value="wireguard" {% if profile.vpn_type == 'wireguard' %}selected{% endif %}>WireGuard</option>
+                <option value="openvpn" {% if profile.vpn_type == 'openvpn' %}selected{% endif %}>OpenVPN</option>
+              </select>
+            </div>
+            <div><label>Extra Tailscale arguments</label><input type="text" name="profile_ts_extra_args" value="{{ profile.ts_extra_args }}"></div>
+          </div>
+          <div class="grid3">
+            <div><label>Replace WireGuard file <span class="hint">{{ 'uploaded' if profile.wireguard else 'none' }}</span></label><input type="file" name="profile_wg_conf" accept=".conf"></div>
+            <div><label>Replace OpenVPN file <span class="hint">{{ 'uploaded' if profile.openvpn else 'none' }}</span></label><input type="file" name="profile_ovpn_conf" accept=".ovpn"></div>
+            <div><label>OpenVPN credentials file <span class="hint">{{ 'uploaded' if profile.credentials else 'optional' }}</span></label><input type="file" name="profile_ovpn_creds" accept=".txt"></div>
+          </div>
+          <div class="grid3">
+            <div><label>Tailscale auth key <span class="hint">{{ 'set, leave blank to keep' if profile.ts_authkey_set else 'optional' }}</span></label><input type="password" name="profile_ts_authkey" autocomplete="new-password"></div>
+            <div><label>OpenVPN username <span class="hint">{{ 'set, leave blank to keep' if profile.vpn_user_set else '' }}</span></label><input type="text" name="profile_vpn_user" autocomplete="off"></div>
+            <div><label>OpenVPN password <span class="hint">{{ 'set, leave blank to keep' if profile.vpn_password_set else '' }}</span></label><input type="password" name="profile_vpn_password" autocomplete="new-password"></div>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn primary">Save changes</button>
+            <span class="spacer"></span>
+            <button type="submit" class="btn subtle danger" form="delete-{{ profile.id }}">Remove exit node</button>
+          </div>
+        </form>
+        <form class="profile-delete" id="delete-{{ profile.id }}" method="post" action="{{ url_for('delete_profile') }}" data-confirm="Remove this exit node and its VPN credentials?">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="profile_id" value="{{ profile.id }}">
+        </form>
+        {% endif %}
+      </details>
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if not profiles %}
+  <div class="card empty-state" id="no-nodes">
+    <h2>No exit nodes yet</h2>
+    <p class="muted">An exit node lets your other devices browse through your VPN. Add your first one in about a minute.</p>
+    <button type="button" class="btn primary" data-add-open>Add exit node</button>
+  </div>
+  {% endif %}
+</section>
+
+<section class="tab-panel" id="tab-settings" data-panel="settings" hidden>
+  <div class="page-head">
+    <div>
+      <h1>Settings</h1>
+      <p class="muted">Single-exit-node configuration. When profiles exist under Exit nodes, the VPN section here is ignored. Restart the bridge after saving.</p>
+    </div>
+  </div>
 
   <form id="configuration-form" method="post" action="{{ url_for('save') }}" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
-    <fieldset>
-      <legend>VPN protocol</legend>
+    <div class="card">
+      <div class="card-head"><h2>VPN</h2></div>
+      <p class="muted small">Works with any provider that gives you a WireGuard <code>.conf</code> or an OpenVPN <code>.ovpn</code> file.</p>
       <div class="radio-group">
         <label><input type="radio" name="vpn_type" value="auto" {% if vpn_type == 'auto' %}checked{% endif %}> Automatic</label>
         <label><input type="radio" name="vpn_type" value="wireguard" {% if vpn_type == 'wireguard' %}checked{% endif %}> WireGuard</label>
@@ -112,132 +248,111 @@
       </div>
 
       <div class="vpn-block" data-vpn="wireguard">
-        <label>WireGuard file (protonvpn.conf)</label>
-        <div class="dropzone">
-          <span class="dz-label">Drop the .conf file here, or click to choose it</span>
-          <input type="file" name="wg_conf" accept=".conf">
-        </div>
-        <div class="file-status {{ 'ok' if files_present.wireguard else 'missing' }}">
-          {{ 'protonvpn.conf is present.' if files_present.wireguard else 'No file uploaded yet.' }}
-        </div>
+        <label>WireGuard configuration (.conf)</label>
+        <div class="dropzone"><span class="dz-label">Drop a .conf file here, or click to choose one</span><input type="file" name="wg_conf" accept=".conf"></div>
+        <div class="file-status {{ 'ok' if files_present.wireguard else 'missing' }}">{% if files_present.wireguard %}In use: {{ files_present.wireguard_name }}. Uploading a new file replaces it.{% else %}No file uploaded yet.{% endif %}</div>
       </div>
 
       <div class="vpn-block" data-vpn="openvpn">
-        <label>OpenVPN file (protonvpn.ovpn)</label>
-        <div class="dropzone">
-          <span class="dz-label">Drop the .ovpn file here, or click to choose it</span>
-          <input type="file" name="ovpn_conf" accept=".ovpn">
-        </div>
-        <div class="file-status {{ 'ok' if files_present.openvpn_conf else 'missing' }}">
-          {{ 'protonvpn.ovpn is present.' if files_present.openvpn_conf else 'No file uploaded yet.' }}
-        </div>
+        <label>OpenVPN configuration (.ovpn)</label>
+        <div class="dropzone"><span class="dz-label">Drop an .ovpn file here, or click to choose one</span><input type="file" name="ovpn_conf" accept=".ovpn"></div>
+        <div class="file-status {{ 'ok' if files_present.openvpn_conf else 'missing' }}">{% if files_present.openvpn_conf %}In use: {{ files_present.openvpn_name }}. Uploading a new file replaces it.{% else %}No file uploaded yet.{% endif %}</div>
 
         <label>Credentials file (credentials.txt, optional)</label>
-        <div class="dropzone">
-          <span class="dz-label">Drop the .txt file here, or click to choose it</span>
-          <input type="file" name="ovpn_creds" accept=".txt">
-        </div>
-        <div class="file-status {{ 'ok' if files_present.openvpn_creds else 'missing' }}">
-          {{ 'credentials.txt is present.' if files_present.openvpn_creds else 'No file. Enter a username and password below.' }}
-        </div>
+        <div class="dropzone"><span class="dz-label">Drop a .txt file here, or click to choose one</span><input type="file" name="ovpn_creds" accept=".txt"></div>
+        <div class="file-status {{ 'ok' if files_present.openvpn_creds else 'missing' }}">{{ 'credentials.txt is present.' if files_present.openvpn_creds else 'No file. Enter a username and password below instead.' }}</div>
 
-        <label>OpenVPN username</label>
-        <input type="text" name="protonvpn_user" value="{{ env.PROTONVPN_USER }}" autocomplete="off">
-
-        <label>OpenVPN password
-          <span class="hint">{{ '(set. Leave blank to keep it)' if secrets_set.PROTONVPN_PASSWORD else '' }}</span>
-        </label>
-        <input type="password" name="protonvpn_password" autocomplete="new-password" placeholder="{{ '••••••••' if secrets_set.PROTONVPN_PASSWORD else '' }}">
+        <div class="grid2">
+          <div><label>VPN username</label><input type="text" name="vpn_user" value="{{ env.VPN_USER }}" autocomplete="off"></div>
+          <div><label>VPN password <span class="hint">{{ 'set, leave blank to keep' if secrets_set.VPN_PASSWORD else '' }}</span></label><input type="password" name="vpn_password" autocomplete="new-password" placeholder="{{ '••••••••' if secrets_set.VPN_PASSWORD else '' }}"></div>
+        </div>
       </div>
-    </fieldset>
+    </div>
 
-    <fieldset>
-      <legend>Tailscale</legend>
-      <label>Device name (TS_HOSTNAME)</label>
-      <input type="text" name="ts_hostname" value="{{ env.TS_HOSTNAME }}" placeholder="protonvpn-bridge">
-
-      <label>Auth Key (TS_AUTHKEY)
-        <span class="hint">{{ '(set. Leave blank to keep it)' if secrets_set.TS_AUTHKEY else '(blank = sign in with a login link)' }}</span>
-      </label>
+    <div class="card">
+      <div class="card-head"><h2>Tailscale</h2></div>
+      <div class="grid2">
+        <div><label>Device name (TS_HOSTNAME)</label><input type="text" name="ts_hostname" value="{{ env.TS_HOSTNAME }}" placeholder="tailscale-vpn-bridge"></div>
+        <div><label>Extra 'tailscale up' arguments</label><input type="text" name="ts_extra_args" value="{{ env.TS_EXTRA_ARGS }}"></div>
+      </div>
+      <label>Auth key (TS_AUTHKEY) <span class="hint">{{ 'set, leave blank to keep' if secrets_set.TS_AUTHKEY else 'blank = sign in with a login link' }}</span></label>
       <input type="password" name="ts_authkey" autocomplete="new-password" placeholder="{{ 'tskey-auth-••••••••' if secrets_set.TS_AUTHKEY else 'tskey-auth-...' }}">
+    </div>
 
-      <label>Extra 'tailscale up' arguments (optional)</label>
-      <input type="text" name="ts_extra_args" value="{{ env.TS_EXTRA_ARGS }}">
-    </fieldset>
-
-    <fieldset>
-      <legend>Web UI</legend>
-      <label>Username</label>
-      <input type="text" name="webui_username" value="{{ env.WEBUI_USERNAME or 'admin' }}" autocomplete="username">
-
-      <label>Password
-        <span class="hint">(set. Leave blank to keep it)</span>
-      </label>
-      <input type="password" name="webui_password" autocomplete="new-password">
-
-      <label>Protocol</label>
-      <div class="radio-group">
-        <label><input type="radio" name="webui_protocol" value="http" {% if env.WEBUI_PROTOCOL != 'https' %}checked{% endif %}> HTTP</label>
-        <label><input type="radio" name="webui_protocol" value="https" {% if env.WEBUI_PROTOCOL == 'https' %}checked{% endif %}> HTTPS</label>
+    <div class="card">
+      <div class="card-head"><h2>Web UI</h2></div>
+      <div class="grid2">
+        <div><label>Username</label><input type="text" name="webui_username" value="{{ env.WEBUI_USERNAME or 'admin' }}" autocomplete="username"></div>
+        <div><label>New password <span class="hint">leave blank to keep</span></label><input type="password" name="webui_password" autocomplete="new-password"></div>
       </div>
-      <p class="hint">HTTPS requires <code>webui/certs/fullchain.pem</code> and <code>privkey.pem</code>.</p>
-
-      <label>Access</label>
-      <div class="radio-group">
-        <label><input type="radio" name="webui_access_mode" value="all" {% if env.WEBUI_ACCESS_MODE != 'tailnet' %}checked{% endif %}> All interfaces</label>
-        <label><input type="radio" name="webui_access_mode" value="tailnet" {% if env.WEBUI_ACCESS_MODE == 'tailnet' %}checked{% endif %}> Tailnet only</label>
+      <div class="grid2">
+        <div>
+          <label>Protocol</label>
+          <div class="radio-group">
+            <label><input type="radio" name="webui_protocol" value="http" {% if env.WEBUI_PROTOCOL != 'https' %}checked{% endif %}> HTTP</label>
+            <label><input type="radio" name="webui_protocol" value="https" {% if env.WEBUI_PROTOCOL == 'https' %}checked{% endif %}> HTTPS</label>
+          </div>
+          <p class="hint">HTTPS needs <code>webui/certs/fullchain.pem</code> and <code>privkey.pem</code>.</p>
+        </div>
+        <div>
+          <label>Access</label>
+          <div class="radio-group">
+            <label><input type="radio" name="webui_access_mode" value="all" {% if env.WEBUI_ACCESS_MODE != 'tailnet' %}checked{% endif %}> All interfaces</label>
+            <label><input type="radio" name="webui_access_mode" value="tailnet" {% if env.WEBUI_ACCESS_MODE == 'tailnet' %}checked{% endif %}> Tailnet only</label>
+          </div>
+          <label>Host bind address</label>
+          <input type="text" name="webui_bind_address" value="{{ env.WEBUI_BIND_ADDRESS or '0.0.0.0' }}" placeholder="0.0.0.0 or 100.x.y.z">
+        </div>
       </div>
-      <label>Host bind address</label>
-      <input type="text" name="webui_bind_address" value="{{ env.WEBUI_BIND_ADDRESS or '0.0.0.0' }}" placeholder="0.0.0.0 or 100.x.y.z">
-    </fieldset>
+    </div>
 
-    <div class="actions">
-      <button type="submit" class="btn">Save configuration</button>
-      <a class="btn ghost" href="{{ url_for('wizard') }}">Run setup wizard again</a>
+    <div class="actions form-actions">
+      <button type="submit" class="btn primary">Save configuration</button>
+      <a class="btn" href="{{ url_for('wizard') }}">Run setup wizard again</a>
     </div>
   </form>
-</div>
 
-  <div class="panel">
-  <h2>Apply changes</h2>
-  <p class="lede" style="margin-bottom:0">
-    Saving here only updates <code>.env</code> and <code>./vpn</code>. The bridge
-    and Web UI read these values when their containers start. Run this on the host:
-  </p>
-  <p style="font-family: var(--font-mono); font-size: 0.85rem; margin: 10px 0 0;">
-    docker compose up -d --build vpn-tailscale-bridge webui
-  </p>
+  <div class="card callout">
+    <h2>Apply changes</h2>
+    <p class="muted small">Saving updates <code>.env</code> and <code>./vpn</code> only. The bridge and Web UI read them at start. Run this on the host:</p>
+    <pre class="code">docker compose up -d --build vpn-tailscale-bridge webui</pre>
+  </div>
+</section>
+
+<section class="tab-panel" id="tab-updates" data-panel="updates" hidden>
+  <div class="page-head">
+    <div>
+      <h1>Updates</h1>
+      <p class="muted">Releases are read from <a href="https://github.com/{{ github_repository }}/releases" target="_blank" rel="noopener">GitHub</a>.</p>
+    </div>
+    <span class="chip" id="update-status-badge">Checking</span>
   </div>
 
-  <div class="panel update-panel" id="update-panel" data-update-url="{{ url_for('api_updates') }}" data-check-url="{{ url_for('api_updates_check') }}" data-install-url="{{ url_for('api_updates_install') }}" data-csrf-token="{{ csrf_token }}">
-    <div class="panel-heading">
-      <div>
-        <span class="eyebrow">Software lifecycle</span>
-        <h2>Updates</h2>
-      </div>
-      <span class="update-status-badge" id="update-status-badge">Checking</span>
-    </div>
-    <p class="lede">Releases are read from <a href="https://github.com/{{ github_repository }}/releases" target="_blank" rel="noopener">GitHub</a>. You can install a release manually with one click, or enable a daily check.</p>
-    <div class="update-summary">
-      <div><span>Installed</span><strong id="update-current-version">{{ update_state.current_version }}</strong></div>
-      <div><span>Latest release</span><strong id="update-latest-version">{{ update_state.latest_version or 'Not checked yet' }}</strong></div>
-      <div><span>Last check</span><strong id="update-last-checked">{{ update_state.last_checked or 'Not checked yet' }}</strong></div>
+  <div class="card update-panel" id="update-panel" data-update-url="{{ url_for('api_updates') }}" data-check-url="{{ url_for('api_updates_check') }}" data-install-url="{{ url_for('api_updates_install') }}" data-csrf-token="{{ csrf_token }}">
+    <div class="summary">
+      <div><span>Installed</span><strong class="mono" id="update-current-version">{{ update_state.current_version }}</strong></div>
+      <div><span>Latest release</span><strong class="mono" id="update-latest-version">{{ update_state.latest_version or 'Not checked yet' }}</strong></div>
+      <div><span>Last check</span><strong class="mono" id="update-last-checked">{{ update_state.last_checked or 'Not checked yet' }}</strong></div>
     </div>
     <div class="update-message" id="update-message" role="status" aria-live="polite">
-      {% if update_state.error %}{{ update_state.error }}{% elif update_state.update_available %}A new release is ready to install.{% else %}No update detected.{% endif %}
+      {% if update_state.error %}{{ update_state.error }}{% elif update_state.update_available %}A new release is ready to install.{% else %}You are on the latest release.{% endif %}
     </div>
-    <div class="actions update-actions">
-      <button type="button" class="btn ghost" id="check-updates">Check now</button>
-      <button type="button" class="btn" id="install-update" {% if not update_state.update_available %}disabled{% endif %}>Install available update</button>
-      {% if update_state.release_url %}<a class="btn ghost" id="release-notes" href="{{ update_state.release_url }}" target="_blank" rel="noopener">Release notes</a>{% else %}<a class="btn ghost" id="release-notes" href="#" target="_blank" rel="noopener" hidden>Release notes</a>{% endif %}
+    <div class="actions">
+      <button type="button" class="btn" id="check-updates">Check now</button>
+      <button type="button" class="btn primary" id="install-update" {% if not update_state.update_available %}hidden{% endif %}>Install available update</button>
+      <a class="btn subtle" id="release-notes" href="{{ update_state.release_url or '#' }}" target="_blank" rel="noopener" {% if not update_state.release_url %}hidden{% endif %}>Release notes</a>
     </div>
-    <fieldset class="auto-update-settings">
-      <legend>Automatic updates</legend>
-      <label class="checkbox-label"><input type="checkbox" name="auto_update_enabled" value="1" form="configuration-form" {% if env.AUTO_UPDATE_ENABLED == '1' %}checked{% endif %}> Check daily and install new stable releases automatically</label>
-      <label for="auto-update-hour">Daily check time <span class="hint">local time on the Docker host</span></label>
-      <input id="auto-update-hour" type="time" name="auto_update_hour" value="{{ env.AUTO_UPDATE_HOUR or '03:00' }}" form="configuration-form" step="60">
-      <p class="hint">Save the configuration below to apply this schedule. Automatic updates stop if local Git changes are detected.</p>
-    </fieldset>
   </div>
+
+  <form class="card" method="post" action="{{ url_for('save_update_settings') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="card-head"><h2>Automatic updates</h2></div>
+    <label class="check"><input type="checkbox" name="auto_update_enabled" value="1" {% if env.AUTO_UPDATE_ENABLED == '1' %}checked{% endif %}> Check daily and install new stable releases automatically</label>
+    <label for="auto-update-hour">Daily check time <span class="hint">local time on the Docker host</span></label>
+    <input id="auto-update-hour" class="narrow" type="time" name="auto_update_hour" value="{{ env.AUTO_UPDATE_HOUR or '03:00' }}" step="60">
+    <p class="hint">Your configuration, VPN files, credentials and Tailscale identity are kept on every update. Automatic updates pause if local Git changes are detected.</p>
+    <div class="actions"><button type="submit" class="btn primary">Save update settings</button></div>
+  </form>
+</section>
 
 {% endblock %}

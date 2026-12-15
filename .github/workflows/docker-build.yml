@@ -32,7 +32,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes shellcheck
 
       - name: Run ShellCheck
-        run: shellcheck entrypoint.sh healthcheck.sh webui/entrypoint.sh webui/healthcheck.sh
+        run: shellcheck entrypoint.sh multi-entrypoint.sh healthcheck.sh lib/vpn-files.sh webui/entrypoint.sh webui/healthcheck.sh
 
       - name: Audit Python dependencies
         run: pip-audit -r webui/requirements.txt
@@ -49,19 +49,19 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: false
-          tags: protonvpn-tailscale-bridge:latest
+          tags: tailscale-vpn-bridge:latest
 
       - name: Build bridge image for vulnerability scan
         uses: docker/build-push-action@v6
         with:
           context: .
           load: true
-          tags: protonvpn-tailscale-bridge:ci
+          tags: tailscale-vpn-bridge:ci
 
       - name: Scan bridge image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: protonvpn-tailscale-bridge:ci
+          image-ref: tailscale-vpn-bridge:ci
           format: table
           exit-code: "1"
           ignore-unfixed: true
@@ -74,19 +74,19 @@ jobs:
           context: ./webui
           platforms: linux/amd64,linux/arm64
           push: false
-          tags: protonvpn-tailscale-webui:latest
+          tags: tailscale-vpn-webui:latest
 
       - name: Build WebUI image for vulnerability scan
         uses: docker/build-push-action@v6
         with:
           context: ./webui
           load: true
-          tags: protonvpn-tailscale-webui:ci
+          tags: tailscale-vpn-webui:ci
 
       - name: Scan WebUI image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: protonvpn-tailscale-webui:ci
+          image-ref: tailscale-vpn-webui:ci
           format: table
           exit-code: "1"
           ignore-unfixed: true

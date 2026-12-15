@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Configuration Web UI for the Tailscale <-> Proton VPN Bridge.
+"""Configuration Web UI for the Tailscale VPN Bridge.
 
 Lets users edit the project's .env file and upload VPN configuration files
-(WireGuard/OpenVPN) without SSH access to the host. Update requests are handed
-to the isolated updater service through a shared state directory.
+(WireGuard/OpenVPN, from any provider) without SSH access to the host. Update
+requests are handed to the isolated updater service through a shared state
+directory.
 """
+import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -13,13 +16,18 @@ import secrets
 import ipaddress
 import shutil
 import tempfile
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, session, url_for
+
+try:
+    import segno
+except ImportError:  # the QR code is a convenience, never a requirement
+    segno = None
 
 app = Flask(__name__)
-app.secret_key = secrets.token_hex(32)
 app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024  # 1 MB é mais do que suficiente para .conf/.ovpn
 
 ENV_PATH = os.environ.get("ENV_PATH", "/data/.env")
@@ -29,11 +37,16 @@ OVPN_DIR = os.path.join(VPN_DIR, "openvpn")
 PROFILES_DIR = os.path.join(VPN_DIR, "profiles")
 STATUS_FILE = os.environ.get("STATUS_FILE", "/var/run/bridge-status/status.json")
 TRAFFIC_FILE = os.environ.get("TRAFFIC_FILE", "/var/run/bridge-status/traffic.json")
+USAGE_FILE = os.environ.get("USAGE_FILE", os.path.join(os.path.dirname(TRAFFIC_FILE) or ".", "usage.tsv"))
+RECENT_FILE = os.environ.get("RECENT_FILE", os.path.join(os.path.dirname(TRAFFIC_FILE) or ".", "recent.tsv"))
+MAX_EXIT_NODES = 24
+AUTH_URL_RE = re.compile(r"^https://login\.tailscale\.com/a/[A-Za-z0-9]+$")
+AUTHKEY_RE = re.compile(r"^tskey-[A-Za-z0-9_-]{10,200}$")
 UPDATE_STATE_PATH = os.environ.get("UPDATE_STATE_PATH", "/data/update-state/state.json")
 UPDATE_REQUEST_PATH = os.environ.get("UPDATE_REQUEST_PATH", "/data/update-state/request.json")
-APP_VERSION = os.environ.get("APP_VERSION", "v0.2.2")
+APP_VERSION = os.environ.get("APP_VERSION", "v1.0.0")
 GITHUB_REPOSITORY = os.environ.get(
-    "GITHUB_REPOSITORY", "Alexandre1116/tailscale-proton-bridge"
+    "GITHUB_REPOSITORY", "Alexandre1116/tailscale-vpn-bridge"
 )
 
 WEBUI_USERNAME = os.environ.get("WEBUI_USERNAME", "admin")
@@ -71,10 +84,64 @@ if WEBUI_ACCESS_MODE not in ("all", "tailnet"):
 if WEBUI_ACCESS_MODE == "tailnet" and WEBUI_BIND_ADDRESS in ("0.0.0.0", "::"):
     raise RuntimeError("WEBUI_BIND_ADDRESS must be the host Tailscale IP in tailnet mode")
 
+SESSION_KEY_PATH = os.environ.get(
+    "SESSION_KEY_PATH", os.path.join(os.path.dirname(UPDATE_STATE_PATH) or ".", "session-key.json")
+)
+SESSION_LIFETIME = timedelta(hours=12)
+
+
+def read_session_key():
+    with open(SESSION_KEY_PATH, "r", encoding="utf-8") as f:
+        value = str(json.load(f).get("key", "")).strip()
+    if len(value) < 32:
+        raise ValueError("invalid session key")
+    return value
+
+
+def load_session_key():
+    """Return a signing key that survives restarts and is shared by workers.
+
+    A random per-process key would log everybody out on every restart and make
+    sessions fail across gunicorn workers. The key is random (never derived from
+    the password) and lives next to the updater state, a git-ignored bind mount.
+    It is written to a temporary file and hard-linked into place, so a worker can
+    never read a half-written key and only one worker's key ever wins. If the
+    directory is not writable, fall back to a per-process key.
+    """
+    configured = os.environ.get("WEBUI_SECRET_KEY", "").strip()
+    if configured:
+        return configured
+    directory = os.path.dirname(SESSION_KEY_PATH) or "."
+    try:
+        os.makedirs(directory, exist_ok=True)
+        try:
+            return read_session_key()
+        except (OSError, ValueError):
+            pass
+        fd, temp_path = tempfile.mkstemp(prefix=".session-key.", dir=directory, text=True)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"key": secrets.token_hex(32)}, f)
+                f.write("\n")
+            os.chmod(temp_path, 0o600)
+            try:
+                os.link(temp_path, SESSION_KEY_PATH)
+            except FileExistsError:
+                pass
+        finally:
+            os.unlink(temp_path)
+        return read_session_key()
+    except (OSError, ValueError):
+        return secrets.token_hex(32)
+
+
+app.secret_key = load_session_key()
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Strict",
+    SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=WEBUI_PROTOCOL == "https",
+    SESSION_COOKIE_NAME="tvb_session",
+    PERMANENT_SESSION_LIFETIME=SESSION_LIFETIME,
 )
 
 
@@ -83,7 +150,10 @@ def add_security_headers(response):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
-    response.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+    )
     if WEBUI_PROTOCOL == "https":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     # Browsers otherwise cache app.js heuristically and keep running an old
@@ -97,13 +167,15 @@ def inject_asset_version():
     # Changes the static asset URLs on every release, bypassing old caches.
     return {"asset_version": APP_VERSION}
 
-SECRET_ENV_KEYS = {"TS_AUTHKEY", "PROTONVPN_PASSWORD", "WEBUI_PASSWORD"}
+SECRET_ENV_KEYS = {"TS_AUTHKEY", "VPN_PASSWORD", "PROTONVPN_PASSWORD", "WEBUI_PASSWORD"}
 ENV_FIELDS = [
     "APP_VERSION",
     "VPN_TYPE",
     "TS_AUTHKEY",
     "TS_HOSTNAME",
     "TS_EXTRA_ARGS",
+    "VPN_USER",
+    "VPN_PASSWORD",
     "PROTONVPN_USER",
     "PROTONVPN_PASSWORD",
     "WEBUI_USERNAME",
@@ -197,33 +269,86 @@ def write_update_request(action, tag=None):
     return request_data
 
 
+LOGIN_MAX_FAILURES = 5
+LOGIN_WINDOW_SECONDS = 60
+_login_failures = {}
+
+
+def secure_equals(left, right):
+    """Constant-time string comparison that also accepts non-ASCII text."""
+    return hmac.compare_digest((left or "").encode("utf-8"), (right or "").encode("utf-8"))
+
+
+def client_network_denied():
+    """Return a 403 response when the client is outside the allowed networks."""
+    if not ALLOWED_NETWORKS:
+        return None
+    try:
+        remote_ip = ipaddress.ip_address(request.remote_addr or "")
+    except ValueError:
+        return "Access denied.", 403
+    if not any(remote_ip in network for network in ALLOWED_NETWORKS):
+        return "Access denied.", 403
+    return None
+
+
+def basic_auth_valid():
+    auth = request.authorization
+    return (
+        auth is not None
+        and secure_equals(auth.username, WEBUI_USERNAME)
+        and secure_equals(auth.password, WEBUI_PASSWORD)
+    )
+
+
+def login_wait_seconds(remote):
+    """Seconds a client must wait after too many failed logins (0 = allowed)."""
+    now = time.monotonic()
+    recent = [t for t in _login_failures.get(remote, []) if now - t < LOGIN_WINDOW_SECONDS]
+    if recent:
+        _login_failures[remote] = recent
+    else:
+        _login_failures.pop(remote, None)
+    if len(recent) < LOGIN_MAX_FAILURES:
+        return 0
+    return max(1, int(LOGIN_WINDOW_SECONDS - (now - recent[0])) + 1)
+
+
+def safe_next_url(value):
+    """Only allow same-site absolute paths as a post-login redirect."""
+    if value and value.startswith("/") and not value.startswith("//") and "\\" not in value:
+        return value
+    return url_for("index")
+
+
+def csrf_valid():
+    token = request.form.get("csrf_token", "") or request.headers.get("X-CSRF-Token", "")
+    return bool(token) and secure_equals(token, session.get("csrf", ""))
+
+
 def require_auth(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         if not WEBUI_PASSWORD:
             return "Web UI disabled: set WEBUI_PASSWORD.", 503
 
-        if ALLOWED_NETWORKS:
-            try:
-                remote_ip = ipaddress.ip_address(request.remote_addr or "")
-            except ValueError:
-                return "Access denied.", 403
-            if not any(remote_ip in network for network in ALLOWED_NETWORKS):
-                return "Access denied.", 403
+        denied = client_network_denied()
+        if denied:
+            return denied
 
-        auth = request.authorization
-        valid = (
-            auth is not None
-            and hmac.compare_digest(auth.username or "", WEBUI_USERNAME)
-            and hmac.compare_digest(auth.password or "", WEBUI_PASSWORD)
-        )
-        if not valid:
-            return (
-                "Authentication required.",
-                401,
-                {"WWW-Authenticate": 'Basic realm="Tailscale ProtonVPN Bridge"'},
-            )
-        return view(*args, **kwargs)
+        # Scripts and API clients may still send HTTP Basic credentials.
+        if basic_auth_valid():
+            return view(*args, **kwargs)
+        if session.get("auth") is True:
+            return view(*args, **kwargs)
+
+        # No WWW-Authenticate header: browsers must never show their own prompt.
+        if request.authorization is not None or request.path.startswith("/api/"):
+            return jsonify({"error": "Authentication required."}), 401
+        if request.method != "GET":
+            return redirect(url_for("login"), code=303)
+        target = request.full_path.rstrip("?") if request.query_string else request.path
+        return redirect(url_for("login", next=target))
 
     return wrapped
 
@@ -277,7 +402,19 @@ def save_env(updates):
 
     env_dir = os.path.dirname(ENV_PATH) or "."
     os.makedirs(env_dir, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(prefix=".env.", dir=env_dir, text=True)
+    try:
+        fd, temp_path = tempfile.mkstemp(prefix=".env.", dir=env_dir, text=True)
+    except OSError:
+        # In the container .env is a single file bind-mounted into a read-only
+        # folder: no temporary file can be created next to it and it cannot be
+        # replaced either. Rewrite it in place instead.
+        with open(ENV_PATH, "a+", encoding="utf-8") as f:
+            f.seek(0)
+            f.truncate()
+            f.writelines(new_lines)
+            f.flush()
+            os.fsync(f.fileno())
+        return
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.writelines(new_lines)
@@ -417,12 +554,52 @@ def list_profiles():
             "openvpn": os.path.isfile(os.path.join(profile_dir, "openvpn.ovpn")),
             "credentials": os.path.isfile(os.path.join(profile_dir, "credentials.txt")),
             "ts_authkey_set": os.path.isfile(os.path.join(profile_dir, "ts_authkey")),
-            "protonvpn_user_set": os.path.isfile(os.path.join(profile_dir, "protonvpn_user")),
-            "protonvpn_password_set": os.path.isfile(os.path.join(profile_dir, "protonvpn_password")),
+            "vpn_user_set": any(
+                os.path.isfile(os.path.join(profile_dir, name)) for name in ("vpn_user", "protonvpn_user")
+            ),
+            "vpn_password_set": any(
+                os.path.isfile(os.path.join(profile_dir, name)) for name in ("vpn_password", "protonvpn_password")
+            ),
         }
+        item["enabled"] = _profile_value(metadata_path, "ENABLED", "1") != "0"
+        item["legacy"] = _profile_value(metadata_path, "LEGACY", "0") == "1"
         item["status"] = runtime.get(profile_id, {})
         profiles.append(item)
     return profiles
+
+
+def legacy_node(profiles, env_values, files_present):
+    """The exit node configured through .env, as it is shown next to the others.
+
+    Installs from before exit nodes existed keep running that node. It has no
+    directory of its own until somebody switches it off, so it is described
+    from .env and from the status the bridge reports.
+    """
+    if any(item["id"] == "main" for item in profiles):
+        return None
+    if not (files_present["wireguard"] or files_present["openvpn_conf"]):
+        return None
+    runtime = {}
+    for item in read_status().get("profiles", []):
+        if isinstance(item, dict) and item.get("id") == "main":
+            runtime = item
+    return {
+        "id": "main",
+        "name": env_values.get("TS_HOSTNAME") or "Main exit node",
+        "vpn_type": env_values.get("VPN_TYPE", "auto"),
+        "ts_hostname": env_values.get("TS_HOSTNAME", ""),
+        "legacy": True,
+        "enabled": True,
+        "status": runtime,
+    }
+
+
+def all_nodes(env_values=None, files_present=None):
+    profiles = list_profiles()
+    env_values = load_env() if env_values is None else env_values
+    files_present = files_present_state() if files_present is None else files_present
+    main = legacy_node(profiles, env_values, files_present)
+    return ([main] if main else []) + profiles
 
 
 def save_upload(file_storage, dest_dir, dest_name):
@@ -461,12 +638,49 @@ def profile_path(profile_id):
     return os.path.join(PROFILES_DIR, profile_id)
 
 
+def find_vpn_file(directory, extension, *preferred):
+    """Name of the VPN file the bridge will use, mirroring lib/vpn-files.sh."""
+    for name in preferred:
+        if os.path.isfile(os.path.join(directory, name)):
+            return name
+    try:
+        entries = sorted(os.listdir(directory))
+    except OSError:
+        return ""
+    for name in entries:
+        if name.startswith(".") or not name.endswith("." + extension):
+            continue
+        if os.path.isfile(os.path.join(directory, name)):
+            return name
+    return ""
+
+
 def files_present_state():
+    wireguard = find_vpn_file(WG_DIR, "conf", "vpn.conf", "protonvpn.conf")
+    openvpn = find_vpn_file(OVPN_DIR, "ovpn", "vpn.ovpn", "protonvpn.ovpn")
     return {
-        "wireguard": os.path.isfile(os.path.join(WG_DIR, "protonvpn.conf")),
-        "openvpn_conf": os.path.isfile(os.path.join(OVPN_DIR, "protonvpn.ovpn")),
+        "wireguard": bool(wireguard),
+        "wireguard_name": wireguard,
+        "openvpn_conf": bool(openvpn),
+        "openvpn_name": openvpn,
         "openvpn_creds": os.path.isfile(os.path.join(OVPN_DIR, "credentials.txt")),
     }
+
+
+def validate_vpn_upload(file_storage, kind):
+    """Cheap sanity check so a wrong file is rejected before it breaks the bridge."""
+    head = file_storage.stream.read(1024 * 1024)
+    file_storage.stream.seek(0)
+    if b"\x00" in head:
+        return "The file is not a text configuration."
+    text = head.decode("utf-8", errors="replace")
+    if kind == "wireguard" and "[Interface]" not in text:
+        return "This does not look like a WireGuard configuration (no [Interface] section)."
+    if kind == "openvpn":
+        lowered = text.lower()
+        if "remote " not in lowered and "\nclient" not in "\n" + lowered:
+            return "This does not look like an OpenVPN configuration (no remote or client line)."
+    return None
 
 
 def build_context(env_values, files_present):
@@ -481,13 +695,17 @@ def build_context(env_values, files_present):
             display_values[key] = env_values.get(key, "")
 
     secrets_set = {key: bool(env_values.get(key)) for key in SECRET_ENV_KEYS}
+    # PROTONVPN_* are the names used before the bridge became provider-neutral.
+    display_values["VPN_USER"] = env_values.get("VPN_USER") or env_values.get("PROTONVPN_USER", "")
+    secrets_set["VPN_PASSWORD"] = bool(env_values.get("VPN_PASSWORD") or env_values.get("PROTONVPN_PASSWORD"))
 
     return {
         "env": display_values,
         "secrets_set": secrets_set,
         "files_present": files_present,
-        "profiles": list_profiles(),
+        "profiles": all_nodes(env_values, files_present),
         "csrf_token": csrf_token,
+        "app_version": APP_VERSION,
         "vpn_type": env_values.get("VPN_TYPE", "auto"),
         "ts_hostname": env_values.get("TS_HOSTNAME", ""),
         "status_update_interval": STATUS_UPDATE_INTERVAL,
@@ -502,6 +720,61 @@ def is_first_run(env_values, files_present):
     has_vpn_config = files_present["wireguard"] or files_present["openvpn_conf"]
     has_tailscale_setup = bool(env_values.get("TS_AUTHKEY"))
     return not (has_vpn_config or has_tailscale_setup or bool(list_profiles()))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not WEBUI_PASSWORD:
+        return "Web UI disabled: set WEBUI_PASSWORD.", 503
+    denied = client_network_denied()
+    if denied:
+        return denied
+    if request.method == "GET" and session.get("auth") is True:
+        return redirect(safe_next_url(request.args.get("next")))
+
+    remote = request.remote_addr or "unknown"
+    error = None
+    status = 200
+    if request.method == "POST":
+        wait = login_wait_seconds(remote)
+        if wait:
+            error = f"Too many failed attempts. Try again in {wait} seconds."
+            status = 429
+        elif not csrf_valid():
+            error = "Your session expired. Try again."
+            status = 400
+        else:
+            username = request.form.get("username", "")
+            password = request.form.get("password", "")
+            if (
+                secure_equals(username, WEBUI_USERNAME)
+                and secure_equals(password, WEBUI_PASSWORD)
+            ):
+                _login_failures.pop(remote, None)
+                session.clear()
+                session.permanent = True
+                session["auth"] = True
+                return redirect(safe_next_url(request.form.get("next")))
+            _login_failures.setdefault(remote, []).append(time.monotonic())
+            error = "Incorrect username or password."
+            status = 401
+    csrf_token = secrets.token_hex(16)
+    session["csrf"] = csrf_token
+    return render_template(
+        "login.html",
+        csrf_token=csrf_token,
+        error=error,
+        next_url=request.values.get("next", ""),
+        app_version=APP_VERSION,
+    ), status
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    if not csrf_valid():
+        abort(400, "Invalid CSRF token. Reload the page and try again.")
+    session.clear()
+    return redirect(url_for("login"))
 
 
 @app.route("/healthz", methods=["GET"])
@@ -544,23 +817,32 @@ def save():
     if vpn_type not in ("auto", "wireguard", "openvpn"):
         vpn_type = "auto"
 
-    ts_hostname = request.form.get("ts_hostname", "").strip() or "protonvpn-bridge"
-    if not HOSTNAME_RE.match(ts_hostname):
+    # A blank name keeps whatever is already configured. Installs that never set
+    # TS_HOSTNAME run as the legacy default, and renaming them would change their
+    # MagicDNS name. Only the first-run wizard picks the new default.
+    ts_hostname = request.form.get("ts_hostname", "").strip()
+    if not ts_hostname and is_wizard:
+        ts_hostname = "tailscale-vpn-bridge"
+    if ts_hostname and not HOSTNAME_RE.match(ts_hostname):
         flash("Invalid device name (TS_HOSTNAME). Use only letters, numbers, and hyphens.", "error")
         return redirect(url_for(error_target))
 
     updates = {
         "VPN_TYPE": vpn_type,
-        "TS_HOSTNAME": ts_hostname,
         "TS_EXTRA_ARGS": request.form.get("ts_extra_args", "").strip(),
-        "PROTONVPN_USER": request.form.get("protonvpn_user", "").strip(),
+        "VPN_USER": (request.form.get("vpn_user") or request.form.get("protonvpn_user") or "").strip(),
         "WEBUI_USERNAME": request.form.get("webui_username", "").strip() or "admin",
         "WEBUI_PROTOCOL": request.form.get("webui_protocol", "http").strip().lower(),
         "WEBUI_ACCESS_MODE": request.form.get("webui_access_mode", "all").strip().lower(),
         "WEBUI_BIND_ADDRESS": request.form.get("webui_bind_address", "0.0.0.0").strip(),
-        "AUTO_UPDATE_ENABLED": "1" if request.form.get("auto_update_enabled") == "1" else "0",
-        "AUTO_UPDATE_HOUR": request.form.get("auto_update_hour", "03:00").strip(),
     }
+    # The updates tab has its own form. Only touch the schedule here when an
+    # older form still submits it, so saving the configuration never disables it.
+    if ts_hostname:
+        updates["TS_HOSTNAME"] = ts_hostname
+    if "auto_update_hour" in request.form:
+        updates["AUTO_UPDATE_ENABLED"] = "1" if request.form.get("auto_update_enabled") == "1" else "0"
+        updates["AUTO_UPDATE_HOUR"] = request.form.get("auto_update_hour", "03:00").strip()
 
     if updates["WEBUI_PROTOCOL"] not in ("http", "https"):
         flash("WEBUI_PROTOCOL must be http or https.", "error")
@@ -571,7 +853,7 @@ def save():
     if updates["WEBUI_ACCESS_MODE"] == "tailnet" and updates["WEBUI_BIND_ADDRESS"] == "0.0.0.0":
         flash("In tailnet mode, set WEBUI_BIND_ADDRESS to the host's Tailscale IP.", "error")
         return redirect(url_for(error_target))
-    if not UPDATE_HOUR_RE.fullmatch(updates["AUTO_UPDATE_HOUR"]):
+    if "AUTO_UPDATE_HOUR" in updates and not UPDATE_HOUR_RE.fullmatch(updates["AUTO_UPDATE_HOUR"]):
         flash("AUTO_UPDATE_HOUR must use the HH:MM format.", "error")
         return redirect(url_for(error_target))
 
@@ -588,9 +870,17 @@ def save():
     if ts_authkey:
         updates["TS_AUTHKEY"] = ts_authkey
 
-    protonvpn_password = request.form.get("protonvpn_password", "").strip()
-    if protonvpn_password:
-        updates["PROTONVPN_PASSWORD"] = protonvpn_password
+    vpn_password = (request.form.get("vpn_password") or request.form.get("protonvpn_password") or "").strip()
+    if vpn_password:
+        updates["VPN_PASSWORD"] = vpn_password
+
+    # Keep the legacy names in step when an older .env still defines them, so
+    # the value saved here is never shadowed by a stale PROTONVPN_* entry.
+    current_env = load_env()
+    if "PROTONVPN_USER" in current_env:
+        updates["PROTONVPN_USER"] = updates["VPN_USER"]
+    if "PROTONVPN_PASSWORD" in current_env and vpn_password:
+        updates["PROTONVPN_PASSWORD"] = vpn_password
 
     webui_password = request.form.get("webui_password", "").strip()
     if webui_password:
@@ -607,13 +897,21 @@ def save():
     # Uploads de ficheiros de configuração
     wg_conf = request.files.get("wg_conf")
     if wg_conf and wg_conf.filename:
-        save_upload(wg_conf, WG_DIR, "protonvpn.conf")
-        flash("WireGuard file (protonvpn.conf) uploaded.", "success")
+        problem = validate_vpn_upload(wg_conf, "wireguard")
+        if problem:
+            flash(problem, "error")
+            return redirect(url_for(error_target))
+        save_upload(wg_conf, WG_DIR, "vpn.conf")
+        flash("WireGuard configuration uploaded.", "success")
 
     ovpn_conf = request.files.get("ovpn_conf")
     if ovpn_conf and ovpn_conf.filename:
-        save_upload(ovpn_conf, OVPN_DIR, "protonvpn.ovpn")
-        flash("OpenVPN file (protonvpn.ovpn) uploaded.", "success")
+        problem = validate_vpn_upload(ovpn_conf, "openvpn")
+        if problem:
+            flash(problem, "error")
+            return redirect(url_for(error_target))
+        save_upload(ovpn_conf, OVPN_DIR, "vpn.ovpn")
+        flash("OpenVPN configuration uploaded.", "success")
 
     ovpn_creds = request.files.get("ovpn_creds")
     if ovpn_creds and ovpn_creds.filename:
@@ -626,7 +924,24 @@ def save():
     else:
         flash("Configuration saved. Restart both containers to apply the changes "
               "(docker compose up -d --build vpn-tailscale-bridge webui).", "success")
-    return redirect(url_for("index", skip_wizard=1))
+    return redirect(url_for("index", skip_wizard=1, _anchor="settings"))
+
+
+@app.route("/settings/updates", methods=["POST"])
+@require_auth
+def save_update_settings():
+    if not csrf_valid():
+        abort(400, "Invalid CSRF token. Reload the page and try again.")
+    hour = request.form.get("auto_update_hour", "03:00").strip()
+    if not UPDATE_HOUR_RE.fullmatch(hour):
+        flash("The daily check time must use the HH:MM format.", "error")
+        return redirect(url_for("index", skip_wizard=1, _anchor="updates"))
+    save_env({
+        "AUTO_UPDATE_ENABLED": "1" if request.form.get("auto_update_enabled") == "1" else "0",
+        "AUTO_UPDATE_HOUR": hour,
+    })
+    flash("Update settings saved. The updater reads them within a minute.", "success")
+    return redirect(url_for("index", skip_wizard=1, _anchor="updates"))
 
 
 @app.route("/profile/save", methods=["POST"])
@@ -639,22 +954,22 @@ def save_profile():
     profile_id = request.form.get("profile_id", "").strip().lower()
     if not PROFILE_ID_RE.fullmatch(profile_id):
         flash("Invalid profile id. Use lowercase letters, numbers, and hyphens.", "error")
-        return redirect(url_for("index", skip_wizard=1))
+        return redirect(url_for("index", skip_wizard=1, _anchor="exit-nodes"))
 
     name = request.form.get("profile_name", "").strip()
-    hostname = request.form.get("profile_hostname", "").strip() or f"protonvpn-{profile_id}"
+    hostname = request.form.get("profile_hostname", "").strip() or f"vpn-bridge-{profile_id}"
     vpn_type = request.form.get("profile_vpn_type", "auto").strip().lower()
     if not name:
         name = profile_id
     if not PROFILE_NAME_RE.fullmatch(name):
         flash("Invalid profile name. Use letters, numbers, spaces, dots, underscores, or hyphens.", "error")
-        return redirect(url_for("index", skip_wizard=1))
+        return redirect(url_for("index", skip_wizard=1, _anchor="exit-nodes"))
     if not HOSTNAME_RE.fullmatch(hostname):
         flash("Invalid Tailscale hostname for this profile.", "error")
-        return redirect(url_for("index", skip_wizard=1))
+        return redirect(url_for("index", skip_wizard=1, _anchor="exit-nodes"))
     if vpn_type not in ("auto", "wireguard", "openvpn"):
         flash("Invalid VPN type for this profile.", "error")
-        return redirect(url_for("index", skip_wizard=1))
+        return redirect(url_for("index", skip_wizard=1, _anchor="exit-nodes"))
 
     values = {
         "ID": profile_id,
@@ -673,35 +988,45 @@ def save_profile():
         os.chmod(directory, 0o700)
     except OSError:
         pass
+    metadata_path = os.path.join(directory, "profile.env")
+    # Saving a node must not switch it back on, or turn it into another kind.
+    for kept in ("ENABLED", "LEGACY"):
+        previous = _profile_value(metadata_path, kept)
+        if previous:
+            values[kept] = previous
     save_private_file(
-        os.path.join(directory, "profile.env"),
+        metadata_path,
         "".join(f"{key}={value}\n" for key, value in values.items()),
     )
 
     uploads = (
-        ("profile_wg_conf", "wireguard.conf"),
-        ("profile_ovpn_conf", "openvpn.ovpn"),
-        ("profile_ovpn_creds", "credentials.txt"),
+        ("profile_wg_conf", "wireguard.conf", "wireguard"),
+        ("profile_ovpn_conf", "openvpn.ovpn", "openvpn"),
+        ("profile_ovpn_creds", "credentials.txt", None),
     )
-    for field, filename in uploads:
+    for field, filename, kind in uploads:
         uploaded = request.files.get(field)
         if uploaded and uploaded.filename:
+            problem = validate_vpn_upload(uploaded, kind) if kind else None
+            if problem:
+                flash(problem, "error")
+                return redirect(url_for("index", skip_wizard=1, _anchor="exit-nodes"))
             save_upload(uploaded, directory, filename)
 
     secrets_to_save = (
-        ("profile_ts_authkey", "ts_authkey"),
-        ("profile_protonvpn_user", "protonvpn_user"),
-        ("profile_protonvpn_password", "protonvpn_password"),
+        (("profile_ts_authkey",), "ts_authkey"),
+        (("profile_vpn_user", "profile_protonvpn_user"), "vpn_user"),
+        (("profile_vpn_password", "profile_protonvpn_password"), "vpn_password"),
     )
-    for field, filename in secrets_to_save:
-        value = request.form.get(field, "").strip()
+    for fields, filename in secrets_to_save:
+        value = next((request.form.get(f, "").strip() for f in fields if request.form.get(f, "").strip()), "")
         if value:
             if "\n" in value or "\r" in value:
                 abort(400, "Invalid profile secret.")
             save_private_file(os.path.join(directory, filename), value)
 
     flash(f"Profile '{name}' saved. Restart the bridge to create or update its exit node.", "success")
-    return redirect(url_for("index", skip_wizard=1))
+    return redirect(url_for("index", skip_wizard=1, _anchor="exit-nodes"))
 
 
 @app.route("/profile/delete", methods=["POST"])
@@ -711,19 +1036,260 @@ def delete_profile():
     if not token or not hmac.compare_digest(token, session.get("csrf", "")):
         abort(400, "Invalid CSRF token. Reload the page and try again.")
     profile_id = request.form.get("profile_id", "").strip().lower()
+    if profile_id == "main":
+        flash("The main exit node comes from Settings. Switch it off instead of removing it.", "error")
+        return redirect(url_for("index", skip_wizard=1, _anchor="exit-nodes"))
     directory = profile_path(profile_id)
     if not os.path.isdir(directory):
         flash("Profile not found.", "error")
-        return redirect(url_for("index", skip_wizard=1))
+        return redirect(url_for("index", skip_wizard=1, _anchor="exit-nodes"))
     shutil.rmtree(directory)
     flash(f"Profile '{profile_id}' removed. Restart the bridge to remove its exit node.", "success")
-    return redirect(url_for("index", skip_wizard=1))
+    return redirect(url_for("index", skip_wizard=1, _anchor="exit-nodes"))
 
 
 @app.route("/api/status", methods=["GET"])
 @require_auth
 def api_status():
     return jsonify(read_status())
+
+
+# --- traffic history -----------------------------------------------------------
+
+def read_usage(today=None):
+    """Bytes moved through the VPN over the last 30, 60 and 90 days.
+
+    usage.tsv has one "YYYY-MM-DD rx tx" line per day and is written by the
+    bridge. rx is data downloaded through the VPN, tx is data uploaded.
+    """
+    today = today or datetime.now(timezone.utc).date()
+    days = {}
+    try:
+        with open(USAGE_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) != 3:
+                    continue
+                try:
+                    day = datetime.strptime(parts[0], "%Y-%m-%d").date()
+                    days[day] = (max(0, int(parts[1])), max(0, int(parts[2])))
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    windows = {}
+    for window in (30, 60, 90):
+        start = today - timedelta(days=window - 1)
+        rx = sum(v[0] for d, v in days.items() if start <= d <= today)
+        tx = sum(v[1] for d, v in days.items() if start <= d <= today)
+        windows[str(window)] = {"rx": rx, "tx": tx, "total": rx + tx}
+    return {"windows": windows, "since": min(days).isoformat() if days else None}
+
+
+def read_recent(limit=150):
+    """Recent transfer rates in bytes per second: [[epoch_ms, rx, tx], ...]."""
+    samples = []
+    try:
+        with open(RECENT_FILE, "r", encoding="utf-8") as f:
+            lines = f.readlines()[-(limit + 1):]
+    except OSError:
+        return samples
+    previous = None
+    for line in lines:
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        try:
+            stamp, rx, tx = int(parts[0]), max(0, int(parts[1])), max(0, int(parts[2]))
+        except ValueError:
+            continue
+        if previous is not None and stamp > previous:
+            seconds = (stamp - previous) / 1000.0
+            samples.append([stamp, round(rx / seconds), round(tx / seconds)])
+        previous = stamp
+    return samples[-limit:]
+
+
+@app.route("/api/traffic", methods=["GET"])
+@require_auth
+def api_traffic():
+    return jsonify({
+        "recent": read_recent(),
+        "usage": read_usage(),
+        "interval": STATUS_UPDATE_INTERVAL,
+        "server_time": int(time.time() * 1000),
+    })
+
+
+# --- exit nodes: add, switch on and off, sign in -----------------------------------
+
+def slugify(value):
+    slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    return slug[:30].strip("-")
+
+
+def unique_node_id(base):
+    base = base or "node"
+    if base == "main":
+        base = "node"
+    candidate, n = base, 2
+    while os.path.exists(os.path.join(PROFILES_DIR, candidate)):
+        suffix = f"-{n}"
+        candidate = base[: 31 - len(suffix)].rstrip("-") + suffix
+        n += 1
+    return candidate
+
+
+def detect_vpn_kind(file_storage):
+    """wireguard or openvpn, judged by what is inside the file, not its name."""
+    head = file_storage.stream.read(1024 * 1024)
+    file_storage.stream.seek(0)
+    if b"\x00" in head:
+        return None, "The file is not a text configuration."
+    text = head.decode("utf-8", errors="replace")
+    lowered = text.lower()
+    if "[interface]" in lowered and "[peer]" in lowered:
+        return "wireguard", None
+    if "remote " in lowered or "\nclient" in "\n" + lowered:
+        return "openvpn", None
+    return None, "This is not a WireGuard (.conf) or OpenVPN (.ovpn) configuration file."
+
+
+def json_error(message, status=400):
+    return jsonify({"error": message}), status
+
+
+@app.route("/api/nodes", methods=["POST"])
+@require_auth
+def api_create_node():
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    name = request.form.get("name", "").strip()
+    uploaded = request.files.get("vpn_file")
+    if not PROFILE_NAME_RE.fullmatch(name):
+        return json_error("Give the exit node a short name (letters, numbers, spaces, dots, hyphens).")
+    if not uploaded or not uploaded.filename:
+        return json_error("Choose the WireGuard or OpenVPN file from your VPN provider.")
+    if len(list_profiles()) >= MAX_EXIT_NODES - 1:
+        return json_error("This bridge supports up to 23 additional exit nodes.")
+    kind, problem = detect_vpn_kind(uploaded)
+    if problem:
+        return json_error(problem)
+
+    vpn_user = request.form.get("vpn_user", "").strip()
+    vpn_password = request.form.get("vpn_password", "").strip()
+    authkey = request.form.get("ts_authkey", "").strip()
+    for value in (vpn_user, vpn_password, authkey):
+        if "\n" in value or "\r" in value:
+            return json_error("Invalid value.")
+    if authkey and not AUTHKEY_RE.fullmatch(authkey):
+        return json_error("That does not look like a Tailscale auth key (it starts with tskey-).")
+    if kind == "openvpn" and bool(vpn_user) != bool(vpn_password):
+        return json_error("Enter both the OpenVPN username and password, or leave both empty.")
+
+    profile_id = unique_node_id(slugify(name))
+    hostname = f"vpn-{profile_id}"[:63].rstrip("-")
+    directory = profile_path(profile_id)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:
+        pass
+    try:
+        save_upload(uploaded, directory, "wireguard.conf" if kind == "wireguard" else "openvpn.ovpn")
+        if vpn_user and vpn_password:
+            save_private_file(os.path.join(directory, "vpn_user"), vpn_user)
+            save_private_file(os.path.join(directory, "vpn_password"), vpn_password)
+        if authkey:
+            save_private_file(os.path.join(directory, "ts_authkey"), authkey)
+        # profile.env goes last: the bridge starts a node as soon as it appears.
+        save_private_file(
+            os.path.join(directory, "profile.env"),
+            f"ID={profile_id}\nNAME={name}\nVPN_TYPE={kind}\nTS_HOSTNAME={hostname}\nTS_EXTRA_ARGS=\n",
+        )
+    except OSError as exc:
+        shutil.rmtree(directory, ignore_errors=True)
+        return json_error(f"Could not save the exit node: {exc.strerror or exc}", 500)
+    return jsonify({"id": profile_id, "name": name, "vpn_type": kind, "hostname": hostname}), 201
+
+
+def set_node_enabled(profile_id, enabled):
+    """Write ENABLED into profile.env. Returns False when the node does not exist."""
+    directory = profile_path(profile_id)
+    metadata_path = os.path.join(directory, "profile.env")
+    lines = []
+    if os.path.isfile(metadata_path):
+        with open(metadata_path, "r", encoding="utf-8") as f:
+            lines = [line for line in f.read().splitlines() if not line.startswith("ENABLED=")]
+    elif profile_id == "main" and (files_present_state()["wireguard"] or files_present_state()["openvpn_conf"]):
+        # The node configured through .env gets a profile.env only to remember
+        # that it is switched off. It keeps its files, name and identity.
+        lines = ["ID=main", "NAME=Main exit node", "LEGACY=1"]
+    else:
+        return False
+    lines.append(f"ENABLED={'1' if enabled else '0'}")
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    save_private_file(metadata_path, "\n".join(lines) + "\n")
+    return True
+
+
+@app.route("/api/nodes/<profile_id>/enabled", methods=["POST"])
+@require_auth
+def api_node_enabled(profile_id):
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("enabled"), bool):
+        return json_error("Send {\"enabled\": true} or {\"enabled\": false}.")
+    if not PROFILE_ID_RE.fullmatch(profile_id):
+        return json_error("Unknown exit node.", 404)
+    try:
+        found = set_node_enabled(profile_id, data["enabled"])
+    except OSError as exc:
+        return json_error(f"Could not save: {exc.strerror or exc}", 500)
+    if not found:
+        return json_error("Unknown exit node.", 404)
+    return jsonify({"id": profile_id, "enabled": data["enabled"]})
+
+
+@app.route("/api/nodes/<profile_id>/authkey", methods=["POST"])
+@require_auth
+def api_node_authkey(profile_id):
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    if not PROFILE_ID_RE.fullmatch(profile_id):
+        return json_error("Unknown exit node.", 404)
+    directory = profile_path(profile_id)
+    metadata_path = os.path.join(directory, "profile.env")
+    if not os.path.isfile(metadata_path):
+        return json_error("Unknown exit node.", 404)
+    if _profile_value(metadata_path, "LEGACY") == "1":
+        return json_error("This node signs in with TS_AUTHKEY in Settings.")
+    authkey = ((request.get_json(silent=True) or {}).get("authkey") or "").strip()
+    if not AUTHKEY_RE.fullmatch(authkey):
+        return json_error("That does not look like a Tailscale auth key (it starts with tskey-).")
+    save_private_file(os.path.join(directory, "ts_authkey"), authkey)
+    return jsonify({"id": profile_id})
+
+
+@app.route("/api/nodes/<profile_id>/qr.svg", methods=["GET"])
+@require_auth
+def api_node_qr(profile_id):
+    """QR code of the sign-in link this node is waiting on, so a phone can open it."""
+    if segno is None:
+        abort(404)
+    auth_url = ""
+    for item in read_status().get("profiles", []):
+        if isinstance(item, dict) and item.get("id") == profile_id:
+            auth_url = str(item.get("auth_url") or "")
+    # Only Tailscale sign-in links are ever encoded, never arbitrary text.
+    if not AUTH_URL_RE.fullmatch(auth_url):
+        abort(404)
+    buffer = io.BytesIO()
+    segno.make(auth_url, error="m").save(buffer, kind="svg", scale=6, border=2, dark="#1f1e1e", light="#ffffff", xmldecl=False)
+    response = Response(buffer.getvalue(), mimetype="image/svg+xml")
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/api/updates", methods=["GET"])

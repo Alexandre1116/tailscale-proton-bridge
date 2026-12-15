@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Sign in - Tailscale VPN Bridge</title>
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg', v=asset_version) }}" type="image/svg+xml">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=app_version) }}">
+</head>
+<body class="login-body">
+<main class="login-card">
+  <img class="login-logo" src="{{ url_for('static', filename='logo.svg', v=asset_version) }}" alt="" width="44" height="44">
+  <h1>Sign in to Tailscale VPN Bridge</h1>
+  <p class="muted">Use the Web UI credentials from your <code>.env</code> file.</p>
+
+  {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+
+  <form method="post" action="{{ url_for('login') }}" autocomplete="on">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <label for="username">Username</label>
+    <input id="username" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" type="password" name="password" autocomplete="current-password" required>
+    <button type="submit" class="btn primary block">Sign in</button>
+  </form>
+  <p class="login-foot muted">{{ app_version }}</p>
+</main>
+</body>
+</html>

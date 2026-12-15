@@ -29,6 +29,9 @@ probe_via() {
 }
 
 if grep -q '"mode":"multi"' /var/run/bridge-status/status.json 2>/dev/null; then
+    # Every exit node switched off (or none added yet) is a state somebody chose,
+    # not a fault.
+    grep -q '"enabled":true' /var/run/bridge-status/status.json || exit 0
     grep -q '"connected":true' /var/run/bridge-status/status.json
     interface=$(grep -o '"vpn_interface":"[^"]*"' /var/run/bridge-status/status.json | head -n1 | cut -d'"' -f4)
     [ -n "$interface" ]
@@ -41,7 +44,7 @@ tailscale status >/dev/null 2>&1
 grep -q '\"connected\": true' /var/run/bridge-status/status.json
 
 interface=""
-for candidate in protonvpn tun0; do
+for candidate in wgvpn protonvpn tun0; do
     if ip link show "$candidate" >/dev/null 2>&1; then
         interface="$candidate"
         break

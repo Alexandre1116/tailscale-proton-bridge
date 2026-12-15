@@ -1,20 +1,20 @@
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/alexandre1116)
 
-# Proton VPN to Tailscale Bridge Exit Node
+# Tailscale VPN Bridge
 
 **English** | [Português](README.pt.md)
 
 [![Docker Build](https://img.shields.io/badge/docker-ready-blue.svg?logo=docker)](https://www.docker.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Tailscale](https://img.shields.io/badge/Tailscale-Exit_Node-informational?logo=tailscale)](https://tailscale.com)
-[![Proton VPN](https://img.shields.io/badge/Proton_VPN-WireGuard_%2F_OpenVPN-purple?logo=protonvpn)](https://protonvpn.com)
+[![VPN](https://img.shields.io/badge/VPN-WireGuard_%2F_OpenVPN-informational)](#)
 [![Multi-Arch](https://img.shields.io/badge/arch-amd64%20%7C%20arm64-brightgreen)](#)
 
-Current release: [`v0.2.2`](https://github.com/Alexandre1116/tailscale-proton-bridge/releases/tag/v0.2.2)
+Current release: [`v1.0.0`](https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/tag/v1.0.0)
 
-Route all your private Tailscale network traffic through **Proton VPN** (including the **100% Free tier**) via a lightweight Docker exit node.
+Route your private Tailscale traffic through **any VPN provider** that gives you a WireGuard `.conf` or an OpenVPN `.ovpn` file (Proton VPN, Mullvad, NordVPN, IVPN, Windscribe, your own server, and so on) via a lightweight Docker exit node.
 
-Whenever any device on your Tailnet (smartphone, laptop, tablet) connects to this Exit Node, its internet traffic is routed through Proton VPN servers.
+Whenever any device on your Tailnet (smartphone, laptop, tablet) connects to this Exit Node, its internet traffic leaves through your VPN provider.
 
 ```mermaid
 graph LR
@@ -27,19 +27,31 @@ graph LR
         C -->|iptables NAT & Kill Switch| D[🔒 WireGuard / OpenVPN]
     end
 
-    subgraph ProtonNetwork ["Proton VPN Network"]
-        D -->|Encrypted Tunnel| E[🌍 Proton VPN Server]
+    subgraph VPNNetwork ["VPN provider"]
+        D -->|Encrypted Tunnel| E[🌍 VPN server]
     end
 
-        E -->|Public IP via Proton| F[🌐 Public Internet]
+        E -->|Public IP of the VPN| F[🌐 Public Internet]
 ```
 
 ---
 
+## Upgrading from v0.2.x (formerly "Tailscale Proton Bridge")
+
+v1.0.0 renames the project to **Tailscale VPN Bridge** and adds a sign-in page and a new Web UI. Existing installs upgrade in place, by the Web UI updater or by hand, and keep working with no manual steps:
+
+- Your `.env`, VPN files, credentials, profiles and Tailscale identity (the `tailscale-bridge-data` volume) are not touched.
+- `protonvpn.conf`, `protonvpn.ovpn`, `PROTONVPN_USER` and `PROTONVPN_PASSWORD` (and the `*_FILE` variants) still work. New installs use `vpn.conf`, `vpn.ovpn`, `VPN_USER` and `VPN_PASSWORD`. Any other `*.conf` or `*.ovpn` file in the VPN folders is picked up too.
+- A device without `TS_HOSTNAME` in `.env` keeps its current tailnet name.
+- The browser login prompt is replaced by a sign-in page. Credentials are the same `WEBUI_USERNAME` and `WEBUI_PASSWORD`. Scripts can still use HTTP Basic auth against the `/api/` endpoints.
+- Container names change to `tailscale-vpn-bridge`, `tailscale-vpn-webui` and `tailscale-vpn-updater`. If you reference the old names (monitoring, scripts), update them.
+- If you use the Web UI to save settings, the daily-update schedule now has its own form on the Updates tab.
+
+
 ## Features
 
 - **WireGuard & OpenVPN Support**: Optimized for WireGuard (faster speed, minimal CPU usage) with full OpenVPN fallback.
-- **Works with Proton VPN Free**: No paid plan required. Supports Proton VPN Free tier server configurations.
+- **Any provider**: any WireGuard `.conf` or OpenVPN `.ovpn` file works. Proton VPN Free is still supported.
 - **Forwarding kill switch**: Drops forwarded traffic unless it uses the VPN interface. Validate DNS and IPv6 behaviour on the client you use.
 - **Non-Privileged Container**: Operates without `privileged: true`, using only minimum Linux capabilities (`NET_ADMIN`, `NET_RAW`).
 - **Interactive Web UI**: Modern web dashboard with drag-and-drop file upload, setup wizard, and real-time status monitoring.
@@ -55,7 +67,7 @@ traffic.
 
 ## Prerequisites
 
-1. **Proton VPN Account** (Free or Paid tier).
+1. **A VPN account** that gives you a WireGuard or OpenVPN configuration file.
 2. **Tailscale Account** with access to the Tailscale admin console.
 3. **Docker & Docker Compose** installed on your host (Linux PC, Server, Synology/QNAP NAS, or Raspberry Pi).
 
@@ -78,15 +90,15 @@ Follow the prompts on your terminal. If you prefer manual setup, follow the guid
 ### Step 1: Clone Repository & Prepare Directories
 
 ```bash
-git clone https://github.com/Alexandre1116/tailscale-proton-bridge.git
-cd tailscale-proton-bridge
+git clone https://github.com/Alexandre1116/tailscale-vpn-bridge.git
+cd tailscale-vpn-bridge
 ```
 
 The directories `./vpn/wireguard` and `./vpn/openvpn` are pre-tracked in Git.
 
 ---
 
-### Step 2: Download Proton VPN Configuration
+### Step 2: Download your VPN configuration
 
 #### Option A: WireGuard (Recommended)
 1. Sign in to [account.protonvpn.com](https://account.protonvpn.com).
@@ -95,7 +107,7 @@ The directories `./vpn/wireguard` and `./vpn/openvpn` are pre-tracked in Git.
 4. Click **Create** and **Download** the `.conf` file.
 5. Save or rename the downloaded file to:
    ```
-   ./vpn/wireguard/protonvpn.conf
+   ./vpn/wireguard/vpn.conf
    ```
 
 #### Option B: OpenVPN (Alternative)
@@ -103,10 +115,10 @@ The directories `./vpn/wireguard` and `./vpn/openvpn` are pre-tracked in Git.
 2. Select **Linux**, **UDP**, and download a server profile.
 3. Save or rename it to:
    ```
-   ./vpn/openvpn/protonvpn.ovpn
+   ./vpn/openvpn/vpn.ovpn
    ```
 4. On the same downloads page, copy your **OpenVPN / IKEv2 username and password** (these are different from your regular login credentials). Either:
-   - Put them in `.env` (`PROTONVPN_USER` and `PROTONVPN_PASSWORD`), **OR**
+   - Put them in `.env` (`VPN_USER` and `VPN_PASSWORD`), **OR**
    - Save them to `./vpn/openvpn/credentials.txt` (username on line 1, password on line 2).
 
 ---
@@ -121,7 +133,7 @@ cp .env.example .env
 Edit `.env` with your settings:
 - **`TS_AUTHKEY`**: Generated in Tailscale Admin Console (**Settings -> Keys -> Generate Auth Key**). For a long-lived bridge, use a reusable, pre-authorized key. Leave blank to authenticate via the login URL shown in the logs and Web UI.
 - **`VPN_TYPE`**: `wireguard`, `openvpn`, or `auto` (auto-detects configuration file).
-- **`TS_HOSTNAME`**: Name for your device on your Tailnet (default: `protonvpn-bridge`).
+- **`TS_HOSTNAME`**: Name for your device on your Tailnet (default: `tailscale-vpn-bridge`).
 - **`WEBUI_USERNAME`** & **`WEBUI_PASSWORD`**: Required credentials for the Web UI. The Web UI refuses to start with an empty password.
 
 ---
@@ -144,11 +156,11 @@ docker compose logs -f
 Tailscale requires manual admin approval for nodes advertising as exit nodes:
 
 1. Open your [Tailscale Admin Console](https://login.tailscale.com/admin/machines).
-2. Find your node (e.g., `protonvpn-bridge`).
+2. Find your node (e.g., `tailscale-vpn-bridge`).
 3. Click the **three dots (...)** next to the machine and choose **Edit route settings**.
 4. Check **Use as exit node** and click **Save**.
 
-Your Proton VPN Exit Node is now live!
+Your VPN exit node is now live!
 
 ---
 
@@ -167,9 +179,9 @@ port, for example `http://<host-ip>:8080`:
 
 ### Multiple exit nodes and locations
 
-The Web UI can create multiple Proton VPN profiles in the same bridge. Each profile has its own VPN file, Tailscale identity, hostname, VPN interface, and routing table. After restarting the bridge, the profiles appear in Tailscale as separate exit nodes. Users select the desired location in their Tailscale client.
+The Web UI can create multiple VPN profiles in the same bridge. Each profile has its own VPN file, Tailscale identity, hostname, VPN interface, and routing table. After restarting the bridge, the profiles appear in Tailscale as separate exit nodes. Users select the desired location in their Tailscale client.
 
-Use **Add profile**, upload the Proton WireGuard or OpenVPN file, and provide a reusable Tailscale auth key. Apply the change with:
+Use **Add profile**, upload the WireGuard or OpenVPN file, and provide a reusable Tailscale auth key. Apply the change with:
 
 ```bash
 docker compose up -d --build vpn-tailscale-bridge webui
@@ -189,11 +201,11 @@ set the absolute project path in `.env` so Docker Compose can resolve build and
 bind-mount paths from the updater container:
 
 ```dotenv
-APP_VERSION=v0.2.2
-GITHUB_REPOSITORY=Alexandre1116/tailscale-proton-bridge
+APP_VERSION=v1.0.0
+GITHUB_REPOSITORY=Alexandre1116/tailscale-vpn-bridge
 AUTO_UPDATE_ENABLED=0
 AUTO_UPDATE_HOUR=03:00
-UPDATE_HOST_PROJECT_PATH=/volume1/docker/tailscale-proton-bridge
+UPDATE_HOST_PROJECT_PATH=/volume1/docker/tailscale-vpn-bridge
 ```
 
 Start all services with `docker compose up -d --build`. With automatic updates
@@ -216,7 +228,7 @@ design). They are not tunnel failures.
 
 ### DNS and health probe resilience
 
-In single-profile mode the bridge writes the Proton tunnel's DNS servers and
+In single-profile mode the bridge writes the VPN tunnel's DNS servers and
 fallback resolvers (`DNS_FALLBACK_SERVERS`, default `1.1.1.1 9.9.9.9`, an
 empty value disables them) into the container's `/etc/resolv.conf` (max
 three nameservers; musl and c-ares ignore more). In OpenVPN mode the
@@ -227,7 +239,7 @@ carry the bridge's own lookups (health checks, tailscale's control-plane
 names) and still leave through the VPN tunnel; Cloudflare and Quad9 do see
 those lookups, so set `DNS_FALLBACK_SERVERS` to your own resolvers or an
 empty value to opt out. Your Tailnet devices use whichever resolver they
-configure. The fallbacks exist because a Proton DNS outage would otherwise
+configure. The fallbacks exist because a VPN DNS outage would otherwise
 fail the bridge's own probes and restart the container in a loop. Health
 probes try every URL in `VPN_HEALTHCHECK_URLS` (your `VPN_HEALTHCHECK_URL`
 plus `checkip.amazonaws.com` and `ifconfig.me` by default; setting the list
@@ -241,8 +253,8 @@ by probing through the profile's own interface.
 
 By default (`TS_DIRECT_UNDERLAY=1`), only tailscaled's own WireGuard UDP port
 (`TS_PORT`, default `41641`) leaves through the local network. Exit node
-traffic, DNS, the control plane and DERP still go through Proton VPN. Without
-this, Proton's NAT forces every peer onto a DERP relay. Peers can see your
+traffic, DNS, the control plane and DERP still go through the VPN. Without
+this, the provider's NAT forces every peer onto a DERP relay. Peers can see your
 real public IP as a Tailscale endpoint; set `TS_DIRECT_UNDERLAY=0` if you
 prefer to keep everything inside the tunnel.
 
@@ -252,8 +264,8 @@ prefer to keep everything inside the tunnel.
 
 1. Open the **Tailscale** client on your smartphone, tablet, or laptop.
 2. Connect to your Tailnet.
-3. Select **Exit Node** and choose `protonvpn-bridge`.
-4. Check [ipinfo.io](https://ipinfo.io) or [dnsleaktest.com](https://dnsleaktest.com) to confirm your public IP and DNS reflect your chosen Proton VPN server.
+3. Select **Exit Node** and choose `tailscale-vpn-bridge`.
+4. Check [ipinfo.io](https://ipinfo.io) or [dnsleaktest.com](https://dnsleaktest.com) to confirm your public IP and DNS reflect your chosen VPN server.
 
 ---
 
@@ -261,7 +273,7 @@ prefer to keep everything inside the tunnel.
 
 - **Minimal Privileges**: Runs with specific Linux capabilities (`NET_ADMIN` and `NET_RAW`) and `/dev/net/tun` rather than full `privileged: true`.
 - **Forwarding kill switch**:
-  - `iptables -P FORWARD DROP`: Default policy drops all routed packets. Packets are forwarded strictly through the VPN interface (`protonvpn` / `tun0`).
+  - `iptables -P FORWARD DROP`: Default policy drops all routed packets. Packets are forwarded strictly through the VPN interface (`wgvpn` / `tun0`).
   - Container-level IPv6 disabling and `ip6tables -P FORWARD DROP` protect forwarded traffic. Validate DNS and IPv6 behaviour on the client you use.
 - **Docker DNS Compatibility**: Transparently manages `/etc/resolv.conf` to avoid `openresolv` bind-mount collisions common in Docker environments.
 - **Auto-Healing**: Monitors Tailscale, the VPN interface, and a real HTTPS request through the VPN. After consecutive failures, the container exits and Docker restarts it (`restart: unless-stopped`).
@@ -301,8 +313,8 @@ variables instead of putting values in `.env`:
 
 ```dotenv
 TS_AUTHKEY_FILE=/run/secrets/ts_authkey
-PROTONVPN_USER_FILE=/run/secrets/protonvpn_user
-PROTONVPN_PASSWORD_FILE=/run/secrets/protonvpn_password
+VPN_USER_FILE=/run/secrets/vpn_user
+VPN_PASSWORD_FILE=/run/secrets/vpn_password
 WEBUI_PASSWORD_FILE=/run/secrets/webui_password
 ```
 
