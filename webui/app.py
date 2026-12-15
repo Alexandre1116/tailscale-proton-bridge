@@ -44,9 +44,9 @@ AUTH_URL_RE = re.compile(r"^https://login\.tailscale\.com/a/[A-Za-z0-9]+$")
 AUTHKEY_RE = re.compile(r"^tskey-[A-Za-z0-9_-]{10,200}$")
 UPDATE_STATE_PATH = os.environ.get("UPDATE_STATE_PATH", "/data/update-state/state.json")
 UPDATE_REQUEST_PATH = os.environ.get("UPDATE_REQUEST_PATH", "/data/update-state/request.json")
-APP_VERSION = os.environ.get("APP_VERSION", "v0.3.0")
+APP_VERSION = os.environ.get("APP_VERSION", "v1.0.0")
 GITHUB_REPOSITORY = os.environ.get(
-    "GITHUB_REPOSITORY", "Alexandre1116/tailscale-proton-bridge"
+    "GITHUB_REPOSITORY", "Alexandre1116/tailscale-vpn-bridge"
 )
 
 WEBUI_USERNAME = os.environ.get("WEBUI_USERNAME", "admin")

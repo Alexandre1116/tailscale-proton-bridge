@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 WORKSPACE = os.environ.get("UPDATE_WORKSPACE", "/workspace")
 STATE_PATH = os.environ.get("UPDATE_STATE_PATH", "/state/state.json")
 REQUEST_PATH = os.environ.get("UPDATE_REQUEST_PATH", "/state/request.json")
-REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "Alexandre1116/tailscale-proton-bridge")
+REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "Alexandre1116/tailscale-vpn-bridge")
 POLL_INTERVAL = max(int(os.environ.get("UPDATE_POLL_INTERVAL", "30")), 5)
 # The Web UI runs unprivileged; it must read state.json and write request.json.
 STATE_UID = int(os.environ.get("UPDATE_STATE_UID", "100"))
@@ -92,7 +92,7 @@ def fetch_latest_release():
 def default_state():
     env = read_dotenv()
     return {
-        "current_version": env.get("APP_VERSION", os.environ.get("APP_VERSION", "v0.3.0")),
+        "current_version": env.get("APP_VERSION", os.environ.get("APP_VERSION", "v1.0.0")),
         "latest_version": None,
         "latest_name": None,
         "release_url": None,
