@@ -38,6 +38,21 @@ graph LR
 
 ---
 
+## Veja antes de instalar
+
+Uma visita de 75 segundos ao primeiro arranque numa instalação limpa: iniciar sessão, o assistente em quatro passos e o primeiro exit node. Clique numa imagem para ver o vídeo.
+
+<table>
+  <tr>
+    <td align="center"><a href="docs/media/first-setup-light.mp4"><img src="docs/media/first-setup-light.png" alt="Modo claro: primeiro arranque" width="440"></a><br><sub>Modo claro</sub></td>
+    <td align="center"><a href="docs/media/first-setup-dark.mp4"><img src="docs/media/first-setup-dark.png" alt="Modo escuro: primeiro arranque" width="440"></a><br><sub>Modo escuro</sub></td>
+  </tr>
+</table>
+
+A Web UI segue a definição clara ou escura do seu sistema.
+
+---
+
 ## Requisitos Prévios
 
 1. **Conta Proton VPN** (o plano Free/Gratuito é totalmente compatível).
