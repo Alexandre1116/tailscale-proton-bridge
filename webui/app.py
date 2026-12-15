@@ -44,7 +44,7 @@ AUTH_URL_RE = re.compile(r"^https://login\.tailscale\.com/a/[A-Za-z0-9]+$")
 AUTHKEY_RE = re.compile(r"^tskey-[A-Za-z0-9_-]{10,200}$")
 UPDATE_STATE_PATH = os.environ.get("UPDATE_STATE_PATH", "/data/update-state/state.json")
 UPDATE_REQUEST_PATH = os.environ.get("UPDATE_REQUEST_PATH", "/data/update-state/request.json")
-APP_VERSION = os.environ.get("APP_VERSION", "v1.0.1")
+APP_VERSION = os.environ.get("APP_VERSION", "v1.1.0")
 GITHUB_REPOSITORY = os.environ.get(
     "GITHUB_REPOSITORY", "Alexandre1116/tailscale-vpn-bridge"
 )
@@ -220,6 +220,9 @@ def update_state_defaults():
         "error": None,
         "last_update": None,
         "request_id": None,
+        "progress": None,
+        "stage": None,
+        "target_version": None,
     }
 
 
@@ -425,6 +428,43 @@ def save_env(updates):
     finally:
         if os.path.exists(temp_path):
             os.unlink(temp_path)
+
+
+WEBUI_TS_SOCKET = os.environ.get("WEBUI_TS_SOCKET", "/run/webui-ts/tailscaled.sock")
+
+
+def read_webui_tailnet():
+    """State of the Tailscale device that gives the Web UI its own tailnet IP."""
+    result = {"available": False, "state": "unavailable", "ip": "", "hostname": "", "auth_url": "", "url": ""}
+    if not os.path.exists(WEBUI_TS_SOCKET):
+        return result
+    import http.client
+    import socket
+
+    class UnixConnection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(3)
+            self.sock.connect(WEBUI_TS_SOCKET)
+
+    try:
+        conn = UnixConnection("local-tailscaled.sock")
+        conn.request("GET", "/localapi/v0/status", headers={"Host": "local-tailscaled.sock"})
+        response = conn.getresponse()
+        data = json.loads(response.read() or b"{}")
+        conn.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        return result
+    me = data.get("Self") or {}
+    ips = [ip for ip in (me.get("TailscaleIPs") or data.get("TailscaleIPs") or []) if "." in ip]
+    backend = data.get("BackendState") or "Unknown"
+    state = {"Running": "connected", "NeedsLogin": "needs-login", "Starting": "starting", "Stopped": "stopped"}.get(backend, backend.lower())
+    result.update(available=True, state=state, ip=ips[0] if ips else "", hostname=(me.get("HostName") or "").strip(),
+                  auth_url=data.get("AuthURL") or "" if state == "needs-login" else "")
+    if result["ip"]:
+        scheme = "https" if WEBUI_PROTOCOL == "https" else "http"
+        result["url"] = f"{scheme}://{result['ip']}"
+    return result
 
 
 def read_status():
@@ -1051,7 +1091,9 @@ def delete_profile():
 @app.route("/api/status", methods=["GET"])
 @require_auth
 def api_status():
-    return jsonify(read_status())
+    payload = read_status()
+    payload["webui_tailnet"] = read_webui_tailnet()
+    return jsonify(payload)
 
 
 # --- traffic history -----------------------------------------------------------

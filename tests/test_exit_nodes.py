@@ -361,3 +361,83 @@ def test_settings_save_when_env_is_a_single_file_in_a_read_only_folder(tmp_path,
     webapp.save_env({"TS_HOSTNAME": "new", "AUTO_UPDATE_ENABLED": "true"})
 
     assert env.read_text(encoding="utf-8") == "# keep\nA=1\nTS_HOSTNAME=new\nAUTO_UPDATE_ENABLED=true\n"
+
+
+def test_toast_area_and_update_progress_fields_are_there(ui):
+    page = ui.get("/?skip_wizard=1").get_data(as_text=True)
+
+    assert 'id="toasts"' in page and 'aria-live="polite"' in page
+    state = ui.get("/api/updates").get_json()
+    assert {"progress", "stage", "target_version"} <= set(state)
+
+
+def test_update_progress_from_the_updater_reaches_the_page(ui, tmp_path):
+    (tmp_path / "state.json").write_text(json.dumps({
+        "status": "installing", "progress": 42, "stage": "Building images", "target_version": "v9.9.9",
+        "latest_version": "v9.9.9", "request_id": "abc"}), encoding="utf-8")
+
+    data = ui.get("/api/updates").get_json()
+
+    assert (data["status"], data["progress"], data["stage"], data["request_id"]) == ("installing", 42, "Building images", "abc")
+
+
+def test_node_details_are_split_into_boxes(ui):
+    create(ui)
+    page = ui.get("/?skip_wizard=1").get_data(as_text=True)
+
+    for title in ("Identity", "VPN", "Tailscale", "Remove this exit node"):
+        assert f"<h3>{title}</h3>" in page
+    assert page.count('class="box') >= 4
+    # Same field names as before, so saving keeps working.
+    for name in ("profile_name", "profile_hostname", "profile_vpn_type", "profile_wg_conf", "profile_ts_authkey"):
+        assert f'name="{name}"' in page
+
+
+def test_the_web_ui_has_its_own_tailnet_device(tmp_path, monkeypatch):
+    compose = open("docker-compose.yml", encoding="utf-8").read()
+    assert "webui-tailscale:" in compose
+    assert "TS_USERSPACE" not in compose  # userspace is chosen by the script, not by env
+    block = compose.split("webui-tailscale:")[1].split("\n  webui:")[0]
+    assert "cap_drop" in block and "- ALL" in block
+    assert "network_mode" not in block  # its own address, not the bridge's
+    assert "webui-tailscale-run:/run/webui-ts:ro" in compose  # the UI only reads it
+
+
+def test_status_reports_the_tailnet_address_of_the_web_ui(ui, monkeypatch):
+    monkeypatch.setattr(webapp, "read_webui_tailnet", lambda: {"available": True, "state": "connected", "ip": "100.64.1.2", "hostname": "ui", "auth_url": "", "url": "http://100.64.1.2"})
+    data = ui.get("/api/status").get_json()
+    assert data["webui_tailnet"]["ip"] == "100.64.1.2"
+
+
+def test_tailnet_state_is_unavailable_without_the_socket(monkeypatch, tmp_path):
+    monkeypatch.setattr(webapp, "WEBUI_TS_SOCKET", str(tmp_path / "none.sock"))
+    assert webapp.read_webui_tailnet()["available"] is False
+
+
+def test_settings_page_shows_the_tailnet_card(ui, tmp_path):
+    (tmp_path / ".env").write_text("VPN_TYPE=wireguard\nSETUP_COMPLETE=1\n")
+    html = ui.get("/").get_data(as_text=True)
+    assert 'id="webui-tailnet-card"' in html and "wt-login-link" in html
+
+
+def test_settings_offers_display_units_and_the_script_applies_them(ui, tmp_path):
+    (tmp_path / ".env").write_text("VPN_TYPE=wireguard\nSETUP_COMPLETE=1\n")
+    html = ui.get("/").get_data(as_text=True)
+    assert 'id="unit-speed"' in html and 'value="bits"' in html and 'value="gb"' in html
+    js = open("webui/static/app.js", encoding="utf-8").read()
+    assert "localStorage" in js and "Mbps" in js and "units.data" in js
+
+
+def test_chart_scale_follows_the_traffic_instead_of_a_fixed_ceiling():
+    js = open("webui/static/app.js", encoding="utf-8").read()
+    body = js.split("function niceMax(value)")[1].split("function draw()")[0]
+    assert "10 * 1024" not in body and "10485760" not in body
+    assert "units.speed" in body  # the axis follows the unit shown
+
+
+def test_check_now_says_what_it_is_doing():
+    js = open("webui/static/app.js", encoding="utf-8").read()
+    body = js.split("function startCheck()")[1].split("check.addEventListener")[0]
+    assert "Checking for updates" in js and "Checking\\u2026" in body  # shown while it runs
+    assert "check.disabled = true" in body                              # no double clicks
+    assert "You are up to date" in js and "Could not check for updates" in js  # and what it found

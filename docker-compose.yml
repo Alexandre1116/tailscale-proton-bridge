@@ -93,6 +93,27 @@ services:
       retries: 3
       start_period: 25s
 
+  # A separate Tailscale device for the Web UI, so the UI has its own tailnet IP
+  # and does not depend on any exit node. Userspace networking: no extra privileges.
+  webui-tailscale:
+    image: tailscale/tailscale:v${TAILSCALE_VERSION:-1.106.6}
+    container_name: tailscale-vpn-webui-tailnet
+    restart: unless-stopped
+    entrypoint: ["/ts.sh"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - WEBUI_TAILNET_ENABLED=${WEBUI_TAILNET_ENABLED:-1}
+      - TS_HOSTNAME=${WEBUI_TS_HOSTNAME:-vpn-tailscale-vpn-bridge-webui}
+      - TS_AUTHKEY=${WEBUI_TS_AUTHKEY:-}
+      - WEBUI_TARGET=webui:8080
+    volumes:
+      - ./webui-tailnet/ts.sh:/ts.sh:ro
+      - webui-tailscale-data:/var/lib/tailscale
+      - webui-tailscale-run:/run/webui-ts
+
   webui:
     build: ./webui
     container_name: tailscale-vpn-webui
@@ -120,6 +141,8 @@ services:
       - ./secrets:/run/secrets:ro
       # Estado do bridge, apenas em leitura
       - bridge-status:/var/run/bridge-status:ro
+      # Socket do Tailscale da própria Web UI (só para mostrar o IP e o link de login)
+      - webui-tailscale-run:/run/webui-ts:ro
       # Estado partilhado com o serviço de atualização, sem expor o Docker socket à UI
       - ./updater/state:/data/update-state
     tmpfs:
@@ -133,7 +156,7 @@ services:
       - WEBUI_BIND_ADDRESS=${WEBUI_BIND_ADDRESS:-0.0.0.0}
       - WEBUI_ALLOWED_CIDRS=${WEBUI_ALLOWED_CIDRS:-}
       - STATUS_UPDATE_INTERVAL=${STATUS_UPDATE_INTERVAL:-2}
-      - APP_VERSION=${APP_VERSION:-v1.0.1}
+      - APP_VERSION=${APP_VERSION:-v1.1.0}
       - GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-Alexandre1116/tailscale-vpn-bridge}
       - UPDATE_STATE_PATH=/data/update-state/state.json
       - UPDATE_REQUEST_PATH=/data/update-state/request.json
@@ -173,8 +196,8 @@ services:
       - UPDATE_STATE_PATH=/state/state.json
       - UPDATE_REQUEST_PATH=/state/request.json
       - GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-Alexandre1116/tailscale-vpn-bridge}
-      - APP_VERSION=${APP_VERSION:-v1.0.1}
-      - UPDATE_POLL_INTERVAL=${UPDATE_POLL_INTERVAL:-30}
+      - APP_VERSION=${APP_VERSION:-v1.1.0}
+      - UPDATE_POLL_INTERVAL=${UPDATE_POLL_INTERVAL:-5}
     healthcheck:
       test: ["CMD", "python3", "-c", "import json; json.load(open('/state/state.json'))"]
       interval: 30s
@@ -187,3 +210,7 @@ volumes:
     name: tailscale-bridge-data
   bridge-status:
     name: tailscale-bridge-status
+  webui-tailscale-data:
+    name: tailscale-webui-data
+  webui-tailscale-run:
+    name: tailscale-webui-run

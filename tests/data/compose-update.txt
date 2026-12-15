@@ -1,0 +1,105 @@
+#0 building with "default" instance using docker driver
+
+#1 [updater internal] load build definition from Dockerfile
+#1 transferring dockerfile: 227B done
+#1 DONE 0.0s
+
+#2 [webui internal] load build definition from Dockerfile
+#2 transferring dockerfile: 758B done
+#2 DONE 0.0s
+
+#3 [updater internal] load metadata for docker.io/library/docker:27-cli
+#3 ...
+
+#4 [webui internal] load metadata for docker.io/library/python:3.12.16-alpine3.24
+#4 DONE 0.6s
+
+#3 [updater internal] load metadata for docker.io/library/docker:27-cli
+#3 DONE 0.6s
+
+#5 [updater internal] load .dockerignore
+#5 transferring context: 2B done
+#5 DONE 0.0s
+
+#6 [updater 1/6] FROM docker.io/library/docker:27-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c
+#6 DONE 0.0s
+
+#7 [updater internal] load build context
+#7 transferring context: 71B done
+#7 DONE 0.0s
+
+#8 [webui internal] load .dockerignore
+#8 transferring context: 2B done
+#8 DONE 0.0s
+
+#9 [updater 2/6] RUN apk add --no-cache git docker-cli-compose python3
+#9 CACHED
+
+#10 [updater 3/6] WORKDIR /app
+#10 CACHED
+
+#11 [updater 5/6] COPY entrypoint.sh .
+#11 CACHED
+
+#12 [updater 4/6] COPY update_service.py .
+#12 CACHED
+
+#13 [updater 6/6] RUN chmod 0755 entrypoint.sh
+#13 CACHED
+
+#14 [webui  1/11] FROM docker.io/library/python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+#14 DONE 0.0s
+
+#15 [updater] exporting to image
+#15 exporting layers done
+#15 writing image sha256:60541d55213094328403d3d913512094b75f9d2543eba3c2b4a2540410f34e7d done
+#15 naming to docker.io/library/fresh-updater done
+#15 DONE 0.0s
+
+#16 [webui internal] load build context
+#16 transferring context: 491B done
+#16 DONE 0.0s
+
+#17 [webui  7/11] COPY static ./static
+#17 CACHED
+
+#18 [webui  4/11] RUN pip install --no-cache-dir -r requirements.txt
+#18 CACHED
+
+#19 [webui  2/11] WORKDIR /app
+#19 CACHED
+
+#20 [webui  8/11] COPY entrypoint.sh .
+#20 CACHED
+
+#21 [webui  6/11] COPY templates ./templates
+#21 CACHED
+
+#22 [webui 10/11] RUN chmod 0755 entrypoint.sh healthcheck.sh
+#22 CACHED
+
+#23 [webui  5/11] COPY app.py .
+#23 CACHED
+
+#24 [webui  9/11] COPY healthcheck.sh .
+#24 CACHED
+
+#25 [webui  3/11] COPY requirements.txt .
+#25 CACHED
+
+#26 [webui 11/11] RUN addgroup -S -g 101 webui && adduser -S -u 100 -G webui webui     && mkdir -p /data     && chown -R webui:webui /app /data
+#26 CACHED
+
+#27 [webui] exporting to image
+#27 exporting layers done
+#27 writing image sha256:e741ae05c8c1cebee44f29f6747eda339f43ddff3a2fbeae61658dc2b38abdaa done
+#27 naming to docker.io/library/fresh-webui done
+#27 DONE 0.0s
+ Container tailscale-vpn-webui  Recreate
+ Container tailscale-vpn-updater  Recreate
+ Container tailscale-vpn-updater  Recreated
+ Container tailscale-vpn-webui  Recreated
+ Container tailscale-vpn-webui  Starting
+ Container tailscale-vpn-updater  Starting
+ Container tailscale-vpn-updater  Started
+ Container tailscale-vpn-webui  Started

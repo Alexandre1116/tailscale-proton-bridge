@@ -24,8 +24,23 @@
     return text.replace(".0 ", " ");
   }
 
+  // Display units are a per-browser choice: speed in bytes or bits, totals in auto/MB/GB.
+  var units = { speed: "bytes", data: "auto" };
+  try {
+    var savedUnits = JSON.parse(localStorage.getItem("display-units") || "{}");
+    if (savedUnits.speed === "bits" || savedUnits.speed === "bytes") units.speed = savedUnits.speed;
+    if (["auto", "mb", "gb"].indexOf(savedUnits.data) !== -1) units.data = savedUnits.data;
+  } catch (e) { /* storage unavailable or damaged: keep the defaults */ }
+
   function formatRate(value) {
     if (!isFinite(value) || value < 0) value = 0;
+    if (units.speed === "bits") {
+      var bits = value * 8;
+      if (bits < 1000) return Math.round(bits) + " bps";
+      if (bits < 1e6) return (bits / 1e3).toFixed(1) + " Kbps";
+      if (bits < 1e9) return (bits / 1e6).toFixed(1) + " Mbps";
+      return (bits / 1e9).toFixed(2) + " Gbps";
+    }
     if (value < 1024) return Math.round(value) + " B/s";
     if (value < 1024 * 1024) return (value / 1024).toFixed(1) + " KB/s";
     if (value < 1024 * 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + " MB/s";
@@ -35,6 +50,8 @@
   function formatData(value) {
     var n = Number(value);
     if (!isFinite(n) || n < 0) n = 0;
+    if (units.data === "mb") return (n / 1e6).toFixed(n < 1e8 ? 1 : 0) + " MB";
+    if (units.data === "gb") return (n / 1e9).toFixed(n < 1e10 ? 2 : 1) + " GB";
     if (n < 1000 * 1000) return (n / 1000).toFixed(0) + " KB";
     if (n < 1000 * 1000 * 1000) return (n / 1e6).toFixed(1) + " MB";
     if (n < 1000 * 1000 * 1000 * 1000) return (n / 1e9).toFixed(2) + " GB";
@@ -76,12 +93,25 @@
       draw();
     }
 
+    // The top of the axis follows the busiest sample in view: the next round
+    // number above it, in the unit being shown (1024 steps for bytes, 1000 for bits).
     function niceMax(value) {
-      if (value <= 0) return 1024;
-      var exp = Math.pow(1024, Math.floor(Math.log(value) / Math.log(1024)));
-      var scaled = value / exp;
-      var step = scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10;
-      return step * exp;
+      var bits = units.speed === "bits";
+      var base = bits ? 1000 : 1024;
+      var v = value * (bits ? 8 : 1);
+      if (!isFinite(v) || v <= 0) return bits ? 125 : 1024; // 1 Kbps or 1 KB/s when idle
+      var exp = Math.pow(base, Math.floor(Math.log(v) / Math.log(base)));
+      var scaled = v / exp; // 1 up to the base, in the unit being shown
+      // Fine steps, so the top sits close to the peak. Each divides by 4 cleanly for the grid lines.
+      var marks = [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8];
+      var step = base;
+      for (var decade = 1; decade <= 100 && step === base; decade *= 10) {
+        for (var i = 0; i < marks.length; i++) {
+          if (marks[i] * decade >= scaled) { step = marks[i] * decade; break; }
+        }
+      }
+      if (step > base) step = base;
+      return (step * exp) / (bits ? 8 : 1);
     }
 
     function draw() {
@@ -198,6 +228,22 @@
     }
   }
 
+  function setupUnitChoices() {
+    var speed = document.getElementById("unit-speed");
+    var data = document.getElementById("unit-data");
+    if (!speed || !data) return;
+    speed.value = units.speed;
+    data.value = units.data;
+    function changed() {
+      units.speed = speed.value;
+      units.data = data.value;
+      try { localStorage.setItem("display-units", JSON.stringify(units)); } catch (e) { /* not saved, still applied now */ }
+      refreshTraffic();
+    }
+    speed.addEventListener("change", changed);
+    data.addEventListener("change", changed);
+  }
+
   function refreshTraffic() {
     var panel = document.getElementById("traffic-panel");
     if (!panel) return;
@@ -214,7 +260,29 @@
     pill.classList.add(kind);
   }
 
+  function renderWebuiTailnet(t) {
+    var card = document.getElementById("webui-tailnet-card");
+    if (!card) return;
+    t = t || {};
+    var pill = document.getElementById("wt-pill");
+    var labels = { connected: "Connected", "needs-login": "Needs sign-in", starting: "Starting", stopped: "Stopped" };
+    var text = t.available ? (labels[t.state] || t.state) : "Not running";
+    setText("wt-state", text);
+    if (pill) pill.className = "status-pill " + (t.state === "connected" ? "ok" : (t.available ? "pending" : "off"));
+    var connected = t.state === "connected" && t.ip;
+    document.getElementById("wt-connected").hidden = !connected;
+    document.getElementById("wt-login").hidden = !(t.state === "needs-login" && t.auth_url);
+    document.getElementById("wt-off").hidden = !!t.available;
+    if (connected) {
+      var link = document.getElementById("wt-link");
+      link.href = t.url; link.textContent = t.ip;
+      setText("wt-host", t.hostname || "");
+    }
+    if (t.auth_url) document.getElementById("wt-login-link").href = t.auth_url;
+  }
+
   function applyStatus(data) {
+    renderWebuiTailnet(data.webui_tailnet);
     var profiles = Array.isArray(data.profiles) ? data.profiles : [];
     var active = profiles.filter(function (p) { return p.enabled !== false; });
     var online = active.filter(function (p) { return p.connected; }).length;
@@ -352,6 +420,7 @@
     if (!panel) return;
     var canvas = document.getElementById("traffic-chart");
     if (canvas) chart = createChart(canvas);
+    setupUnitChoices();
     refreshStatus();
     var interval = Number(panel.dataset.pollInterval);
     if (!Number.isSafeInteger(interval) || interval < 1 || interval > 2147483) interval = 2;
@@ -503,6 +572,68 @@
     show(0);
   }
 
+  // ---- toasts (top right) --------------------------------------------------------
+  var toastState = {};
+
+  function toast(key, opts) {
+    var host = document.getElementById("toasts");
+    if (!host) return null;
+    var el = toastState[key];
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "toast";
+      el.dataset.key = key;
+      el.innerHTML = '<div class="toast-row"><div class="toast-body"><div class="toast-title-row"><p class="toast-title"></p><span class="toast-pct" hidden></span></div><p class="toast-text"></p></div>' +
+        '<button type="button" class="toast-close" aria-label="Dismiss">\u00d7</button></div>' +
+        '<div class="progress" hidden><span></span></div><div class="toast-actions" hidden></div>';
+      el.querySelector(".toast-close").addEventListener("click", function () { dismissToast(key, true); if (key === "update-available" && el.dataset.version) { try { sessionStorage.setItem("toast-dismissed:update-available:" + el.dataset.version, "1"); } catch (e) { /* ignore */ } } });
+      host.appendChild(el);
+      toastState[key] = el;
+    }
+    if (opts.version) el.dataset.version = opts.version;
+    el.className = "toast" + (opts.kind ? " " + opts.kind : "");
+    if (opts.kind === "error") el.setAttribute("role", "alert");
+    el.querySelector(".toast-title").textContent = opts.title || "";
+    el.querySelector(".toast-text").textContent = opts.text || "";
+    var bar = el.querySelector(".progress");
+    var pctEl = el.querySelector(".toast-pct");
+    bar.hidden = typeof opts.percent !== "number";
+    pctEl.hidden = bar.hidden;
+    if (!bar.hidden) pctEl.textContent = Math.round(Math.max(0, Math.min(100, opts.percent))) + "%";
+    if (!bar.hidden) {
+      bar.firstElementChild.style.width = Math.max(0, Math.min(100, opts.percent)) + "%";
+      bar.setAttribute("role", "progressbar");
+      bar.setAttribute("aria-valuenow", String(Math.round(opts.percent)));
+      bar.setAttribute("aria-valuemin", "0");
+      bar.setAttribute("aria-valuemax", "100");
+    }
+    var actions = el.querySelector(".toast-actions");
+    actions.innerHTML = "";
+    (opts.actions || []).forEach(function (a) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn small" + (a.primary ? " primary" : "");
+      b.textContent = a.label;
+      b.addEventListener("click", a.onClick);
+      actions.appendChild(b);
+    });
+    actions.hidden = !(opts.actions && opts.actions.length);
+    return el;
+  }
+
+  function dismissToast(key, remember) {
+    var el = toastState[key];
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+    delete toastState[key];
+    if (remember) {
+      try { sessionStorage.setItem("toast-dismissed:" + key, "1"); } catch (e) { /* private mode */ }
+    }
+  }
+
+  function wasDismissed(key) {
+    try { return sessionStorage.getItem("toast-dismissed:" + key) === "1"; } catch (e) { return false; }
+  }
+
   function initUpdater() {
     var panel = document.getElementById("update-panel");
     var banner = document.getElementById("update-banner");
@@ -519,6 +650,97 @@
     function setUpdateText(id, value) {
       var el = document.getElementById(id);
       if (el) el.textContent = value || "Not checked yet";
+    }
+
+
+    // The pending request is remembered per tab, so the toast survives the page
+    // reloading when the Web UI container is recreated by the update.
+    function pendingRequest() {
+      try {
+        var raw = sessionStorage.getItem("update-pending");
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) { return null; }
+    }
+    function setPending(value) {
+      try {
+        if (value) sessionStorage.setItem("update-pending", JSON.stringify(value));
+        else sessionStorage.removeItem("update-pending");
+      } catch (e) { /* private mode */ }
+    }
+
+    function showResult(data) {
+      if (data.status === "updated") {
+        toast("update-result", {
+          kind: "done",
+          title: "Update installed",
+          text: "Now running " + (data.current_version || "the new version") + ".",
+          percent: 100,
+          actions: [{ label: "Release notes", onClick: function () { if (data.release_url) window.open(data.release_url, "_blank", "noopener"); } }]
+        });
+      } else {
+        toast("update-result", {
+          kind: "error",
+          title: "Update failed",
+          text: data.error || "The update did not finish.",
+          actions: [{ label: "Check again", primary: true, onClick: function () { dismissToast("update-result"); queue(source.dataset.checkUrl); } }]
+        });
+      }
+    }
+
+    function renderToasts(data, available) {
+      var pending = pendingRequest();
+      // An update started elsewhere (for example the 03:00 automatic one) shows up too.
+      if (data.status === "installing" && (!pending || pending.rid !== data.request_id)) {
+        pending = { rid: data.request_id, since: Date.now(), version: data.target_version || data.latest_version };
+        setPending(pending);
+      }
+
+      if (data.status === "installing") {
+        dismissToast("update-available");
+        dismissToast("update-result");
+        toast("update-progress", {
+          title: "Installing " + (data.target_version || data.latest_version || ""),
+          text: (data.stage || "Starting") + ". Keep this page open; it reconnects by itself.",
+          percent: typeof data.progress === "number" ? data.progress : 0
+        });
+        return;
+      }
+
+      if (pending && data.request_id === pending.rid && (data.status === "updated" || data.status === "error")) {
+        dismissToast("update-progress");
+        dismissToast("update-available");
+        showResult(data);
+        setPending(null);
+        return;
+      }
+
+      if (pending && data.request_id !== pending.rid) {
+        var current = toastState["update-progress"];
+        if (current && current.querySelector(".progress > span").style.width !== "0%") return; // keep the last known percentage
+        // Sent, but the updater has not picked it up yet.
+        if (Date.now() - pending.since > 120000) {
+          dismissToast("update-progress");
+          toast("update-result", { kind: "error", title: "Update did not start", text: "The updater did not answer. Check that the updater container is running." });
+          setPending(null);
+        } else {
+          toast("update-progress", { title: "Installing " + (pending.version || ""), text: "Waiting for the updater to start", percent: 0 });
+        }
+        return;
+      }
+
+      if (available && !wasDismissed("update-available:" + data.latest_version) && !toastState["update-result"]) {
+        toast("update-available", {
+          title: "Update available",
+          version: data.latest_version,
+          text: data.latest_version + " is ready. You are on " + data.current_version + ".",
+          actions: [
+            { label: "Install", primary: true, onClick: function () { var b = document.getElementById("update-banner-install") || document.getElementById("install-update"); if (b) b.click(); } },
+            { label: "Release notes", onClick: function () { if (data.release_url) window.open(data.release_url, "_blank", "noopener"); } }
+          ]
+        });
+      } else {
+        dismissToast("update-available");
+      }
     }
 
     function render(data) {
@@ -561,6 +783,7 @@
       if (bannerInstall) bannerInstall.disabled = busy;
       var dot = document.getElementById("tab-update-dot");
       if (dot) dot.hidden = !available;
+      renderToasts(data, available);
       var notes = document.getElementById("release-notes");
       if (notes) {
         notes.hidden = !data.release_url;
@@ -578,7 +801,7 @@
         });
     }
 
-    function queue(url, extra) {
+    function queue(url, extra, onQueued) {
       if (requestInFlight) return;
       requestInFlight = true;
       var body = new URLSearchParams();
@@ -586,7 +809,9 @@
       if (extra) Object.keys(extra).forEach(function (key) { body.set(key, extra[key]); });
       fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() })
         .then(function (res) {
-          if (res.ok) return;
+          if (res.ok) {
+            return res.json().catch(function () { return {}; }).then(function (data) { if (onQueued) onQueued(data); });
+          }
           return res.json().catch(function () { return {}; }).then(function (data) {
             var error = new Error("update request failed");
             error.updaterMessage = data.error;
@@ -602,16 +827,107 @@
         .catch(function (error) {
           var message = document.getElementById("update-message");
           if (message) message.textContent = (error && error.updaterMessage) || "Could not contact the updater.";
+          if (toastState["update-progress"] && !pendingRequest()) {
+            dismissToast("update-progress");
+            toast("update-result", { kind: "error", title: "Update did not start", text: (error && error.updaterMessage) || "Could not contact the updater." });
+          }
         })
         .then(function () { requestInFlight = false; });
     }
 
+    function pollWhileInstalling() {
+      // The Web UI is recreated during an update, so requests fail for a few
+      // seconds. Keep asking: the toast stays on its last percentage meanwhile.
+      var timer = window.setInterval(function () {
+        fetch(source.dataset.updateUrl, { credentials: "same-origin" })
+          .then(function (res) { if (!res.ok) throw new Error("status"); return res.json(); })
+          .then(function (data) {
+            render(data);
+            if (!pendingRequest() && data.status !== "installing") window.clearInterval(timer);
+          })
+          .catch(function () {
+            var el = toastState["update-progress"];
+            if (el) el.querySelector(".toast-text").textContent = "Restarting services. Reconnecting…";
+          });
+      }, 2000);
+    }
+
+    // "Check now": say right away that something is happening, then report what was found.
     var check = document.getElementById("check-updates");
-    if (check) check.addEventListener("click", function () { queue(source.dataset.checkUrl); });
+    var checking = false;
+
+    function finishCheck(data, failed) {
+      checking = false;
+      if (check) { check.disabled = false; check.textContent = "Check now"; }
+      dismissToast("update-check");
+      var result;
+      if (failed || data.status === "error") {
+        result = { kind: "error", title: "Could not check for updates", text: (data && data.error) || "The updater did not answer. Check that the updater container is running." };
+      } else if (data.update_available && data.latest_version) {
+        // The regular "Update available" notice (with Install) is already on screen.
+        try { sessionStorage.removeItem("toast-dismissed:update-available:" + data.latest_version); sessionStorage.removeItem("toast-dismissed:update-available"); } catch (e) { /* ignore */ }
+        render(data);
+        return;
+      } else {
+        result = { kind: "done", title: "You are up to date", text: "Running " + (data.current_version || data.latest_version || "the latest version") + ". Checked just now." };
+      }
+      toast("update-check-result", result);
+      window.setTimeout(function () { dismissToast("update-check-result"); }, 7000);
+    }
+
+    function startCheck() {
+      if (checking || requestInFlight) return;
+      checking = true;
+      dismissToast("update-check-result");
+      if (check) { check.disabled = true; check.textContent = "Checking\u2026"; }
+      toast("update-check", { title: "Checking for updates", text: "Asking GitHub for the latest release." });
+      var shownAt = Date.now();
+      var rid = null;
+      var tries = 0;
+      function poll() {
+        tries++;
+        fetch(source.dataset.updateUrl, { credentials: "same-origin" })
+          .then(function (res) { if (!res.ok) throw new Error("status"); return res.json(); })
+          .then(function (data) {
+            var done = rid && data.request_id === rid && data.status !== "checking" && data.status !== "queued";
+            if (done) {
+              render(data);
+              window.setTimeout(function () { finishCheck(data, false); }, Math.max(0, 900 - (Date.now() - shownAt)));
+            } else if (tries > 40) {
+              finishCheck({ error: "The updater did not answer in time. Check that the updater container is running." }, true);
+            } else {
+              window.setTimeout(poll, 750);
+            }
+          })
+          .catch(function () {
+            if (tries > 40) finishCheck({}, true); else window.setTimeout(poll, 1000);
+          });
+      }
+      queue(source.dataset.checkUrl, null, function (data) { rid = data.request_id; poll(); });
+      // queue() reports its own failure through the message line; mirror it here.
+      window.setTimeout(function () {
+        if (checking && !rid) finishCheck({ error: (document.getElementById("update-message") || {}).textContent || "" }, true);
+      }, 5000);
+    }
+    if (check) check.addEventListener("click", startCheck);
     var install = document.getElementById("install-update");
-    if (install) install.addEventListener("click", function () { queue(source.dataset.installUrl, { tag: currentTag || "" }); });
+    function startInstall() {
+      if (requestInFlight) return;
+      var version = currentTag || "";
+      dismissToast("update-available");
+      toast("update-progress", { title: "Installing " + version, text: "Waiting for the updater to start", percent: 0 });
+      queue(source.dataset.installUrl, { tag: version }, function (data) {
+        setPending({ rid: data.request_id, since: Date.now(), version: version });
+        pollWhileInstalling();
+      });
+    }
+    if (install) install.addEventListener("click", startInstall);
     var bannerInstall = document.getElementById("update-banner-install");
-    if (bannerInstall) bannerInstall.addEventListener("click", function () { queue(source.dataset.installUrl, { tag: currentTag || "" }); });
+    if (bannerInstall) bannerInstall.addEventListener("click", startInstall);
+    try {
+      // A page opened or reloaded mid-update picks the progress back up.
+      if (pendingRequest()) pollWhileInstalling();
+    } catch (e) { /* ignore */ }
     refresh();
     window.setInterval(refresh, 300000);
   }

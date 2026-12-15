@@ -10,7 +10,7 @@
 [![VPN](https://img.shields.io/badge/VPN-WireGuard_%2F_OpenVPN-informational)](#)
 [![Multi-Arch](https://img.shields.io/badge/arch-amd64%20%7C%20arm64-brightgreen)](#)
 
-Current release: [`v1.0.1`](https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/tag/v1.0.1)
+Current release: [`v1.1.0`](https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/tag/v1.1.0)
 
 Route your private Tailscale traffic through **any VPN provider** that gives you a WireGuard `.conf` or an OpenVPN `.ovpn` file (Proton VPN, Mullvad, NordVPN, IVPN, Windscribe, your own server, and so on) via a lightweight Docker exit node.
 
@@ -216,7 +216,7 @@ set the absolute project path in `.env` so Docker Compose can resolve build and
 bind-mount paths from the updater container:
 
 ```dotenv
-APP_VERSION=v1.0.1
+APP_VERSION=v1.1.0
 GITHUB_REPOSITORY=Alexandre1116/tailscale-vpn-bridge
 AUTO_UPDATE_ENABLED=0
 AUTO_UPDATE_HOUR=03:00

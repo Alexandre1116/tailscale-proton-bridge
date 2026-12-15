@@ -146,7 +146,7 @@ def test_install_runs_compose_in_a_detached_helper(monkeypatch, tmp_path):
     assert helper_command[:4] == ["docker", "run", "--detach", "--name"]
     assert "sha256:updater" in helper_command
     assert "DOCKER_CONFIG=/tmp/.docker" in helper_command
-    assert helper_command[-3:] == ["vpn-tailscale-bridge", "webui", "updater"]
+    assert helper_command[-4:] == ["vpn-tailscale-bridge", "webui-tailscale", "webui", "updater"]
     assert state["status"] == "installing"
 
 
@@ -252,3 +252,64 @@ def test_first_run_paths_missing_is_not_an_error(monkeypatch, tmp_path):
     monkeypatch.setattr(update_service, "WORKSPACE", str(tmp_path))
 
     update_service.prepare_profiles_dir()
+
+
+COMPOSE_LOG = (Path(__file__).parent / "data" / "compose-update.txt").read_text(encoding="utf-8")
+
+
+def test_progress_grows_while_building_and_never_reaches_100_early():
+    steps = [f"#{n} DONE 0.1s\n" for n in range(1, 60)]
+    values = [update_service.helper_progress("".join(steps[:n]))[0] for n in (0, 5, 15, 30, 59)]
+
+    assert values == sorted(values)
+    assert values[0] == 20 and values[-1] < 70
+    assert update_service.helper_progress("")[1] == "Building images"
+
+
+def test_progress_follows_the_real_compose_output_to_the_end():
+    lines = COMPOSE_LOG.splitlines(keepends=True)
+    percents = []
+    for end in range(0, len(lines) + 1, 4):
+        percents.append(update_service.helper_progress("".join(lines[:end]))[0])
+
+    assert percents == sorted(percents)
+    assert 20 <= percents[0] < 70
+    stage = update_service.helper_progress(COMPOSE_LOG)
+    assert stage[1] == "Restarting services" and 70 < stage[0] < 100
+
+
+def test_progress_counts_each_service_restart():
+    one = "#9 DONE 1s\n Container a  Recreate\n Container a  Recreated\n"
+    three = one + " Container b  Recreated\n Container c  Recreated\n Container a  Started\n Container b  Started\n Container c  Started\n"
+
+    assert update_service.helper_progress(one)[0] < update_service.helper_progress(three)[0] <= 99
+
+
+def test_progress_never_moves_backwards_and_is_written_for_the_web_ui(monkeypatch, tmp_path):
+    monkeypatch.setattr(update_service, "STATE_PATH", str(tmp_path / "state.json"))
+    logs = iter([COMPOSE_LOG, "#1 DONE 0s\n"])
+    monkeypatch.setattr(update_service, "run", lambda cmd: type("R", (), {"stdout": next(logs), "stderr": "", "returncode": 0})())
+    state = {"status": "installing", "progress": 0}
+
+    assert update_service.update_progress(state) is True
+    high = state["progress"]
+    update_service.update_progress(state)
+
+    assert state["progress"] == high
+    import json as _json
+    assert _json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))["progress"] == high
+
+
+def test_a_finished_update_reports_100_percent_and_a_failure_keeps_its_stage(monkeypatch, tmp_path):
+    monkeypatch.setattr(update_service, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(update_service, "run", lambda cmd: type("R", (), {"stdout": "boom", "stderr": "", "returncode": 0})())
+
+    monkeypatch.setattr(update_service, "helper_state", lambda: (False, 0))
+    done = {"status": "installing", "progress": 80}
+    update_service.collect_update(done)
+    assert (done["status"], done["progress"], done["stage"]) == ("updated", 100, "Done")
+
+    monkeypatch.setattr(update_service, "helper_state", lambda: (False, 1))
+    failed = {"status": "installing", "progress": 80}
+    update_service.collect_update(failed)
+    assert failed["status"] == "error" and failed["stage"] == "Failed" and "boom" in failed["error"]

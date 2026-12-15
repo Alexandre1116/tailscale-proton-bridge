@@ -180,33 +180,61 @@
         <form class="profile-card" method="post" action="{{ url_for('save_profile') }}" enctype="multipart/form-data">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="profile_id" value="{{ profile.id }}">
-          <div class="grid2">
-            <div><label>Display name</label><input type="text" name="profile_name" value="{{ profile.name }}" required></div>
-            <div><label>Tailscale device name</label><input type="text" name="profile_hostname" value="{{ profile.ts_hostname }}" required></div>
-            <div><label>VPN protocol</label>
-              <select name="profile_vpn_type">
-                <option value="auto" {% if profile.vpn_type == 'auto' %}selected{% endif %}>Automatic</option>
-                <option value="wireguard" {% if profile.vpn_type == 'wireguard' %}selected{% endif %}>WireGuard</option>
-                <option value="openvpn" {% if profile.vpn_type == 'openvpn' %}selected{% endif %}>OpenVPN</option>
-              </select>
+          <section class="box">
+            <header class="box-head"><h3>Identity</h3><p class="muted small">How this exit node is named in this page and in your tailnet.</p></header>
+            <div class="grid2">
+              <div><label>Display name</label><input type="text" name="profile_name" value="{{ profile.name }}" required></div>
+              <div><label>Tailscale device name</label><input type="text" name="profile_hostname" value="{{ profile.ts_hostname }}" required></div>
             </div>
-            <div><label>Extra Tailscale arguments</label><input type="text" name="profile_ts_extra_args" value="{{ profile.ts_extra_args }}"></div>
-          </div>
-          <div class="grid3">
-            <div><label>Replace WireGuard file <span class="hint">{{ 'uploaded' if profile.wireguard else 'none' }}</span></label><input type="file" name="profile_wg_conf" accept=".conf"></div>
-            <div><label>Replace OpenVPN file <span class="hint">{{ 'uploaded' if profile.openvpn else 'none' }}</span></label><input type="file" name="profile_ovpn_conf" accept=".ovpn"></div>
-            <div><label>OpenVPN credentials file <span class="hint">{{ 'uploaded' if profile.credentials else 'optional' }}</span></label><input type="file" name="profile_ovpn_creds" accept=".txt"></div>
-          </div>
-          <div class="grid3">
-            <div><label>Tailscale auth key <span class="hint">{{ 'set, leave blank to keep' if profile.ts_authkey_set else 'optional' }}</span></label><input type="password" name="profile_ts_authkey" autocomplete="new-password"></div>
-            <div><label>OpenVPN username <span class="hint">{{ 'set, leave blank to keep' if profile.vpn_user_set else '' }}</span></label><input type="text" name="profile_vpn_user" autocomplete="off"></div>
-            <div><label>OpenVPN password <span class="hint">{{ 'set, leave blank to keep' if profile.vpn_password_set else '' }}</span></label><input type="password" name="profile_vpn_password" autocomplete="new-password"></div>
-          </div>
-          <div class="actions">
+          </section>
+
+          <section class="box">
+            <header class="box-head"><h3>VPN</h3><p class="muted small">The connection this exit node sends traffic through. Upload a file only to replace the current one.</p></header>
+            <div class="grid2">
+              <div><label>VPN protocol</label>
+                <select name="profile_vpn_type">
+                  <option value="auto" {% if profile.vpn_type == 'auto' %}selected{% endif %}>Automatic</option>
+                  <option value="wireguard" {% if profile.vpn_type == 'wireguard' %}selected{% endif %}>WireGuard</option>
+                  <option value="openvpn" {% if profile.vpn_type == 'openvpn' %}selected{% endif %}>OpenVPN</option>
+                </select>
+              </div>
+            </div>
+            <div class="sub-boxes">
+              <div class="sub-box">
+                <div class="sub-title">WireGuard <span class="badge {{ 'ok' if profile.wireguard else '' }}">{{ 'file uploaded' if profile.wireguard else 'no file' }}</span></div>
+                <label>Replace the .conf file</label>
+                <input type="file" name="profile_wg_conf" accept=".conf">
+              </div>
+              <div class="sub-box">
+                <div class="sub-title">OpenVPN <span class="badge {{ 'ok' if profile.openvpn else '' }}">{{ 'file uploaded' if profile.openvpn else 'no file' }}</span></div>
+                <label>Replace the .ovpn file</label>
+                <input type="file" name="profile_ovpn_conf" accept=".ovpn">
+                <label>Credentials file <span class="hint">{{ 'uploaded' if profile.credentials else 'optional' }}</span></label>
+                <input type="file" name="profile_ovpn_creds" accept=".txt">
+                <div class="grid2 tight">
+                  <div><label>Username <span class="hint">{{ 'set, leave blank to keep' if profile.vpn_user_set else '' }}</span></label><input type="text" name="profile_vpn_user" autocomplete="off"></div>
+                  <div><label>Password <span class="hint">{{ 'set, leave blank to keep' if profile.vpn_password_set else '' }}</span></label><input type="password" name="profile_vpn_password" autocomplete="new-password"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="box">
+            <header class="box-head"><h3>Tailscale</h3><p class="muted small">Leave the key empty to sign in with a link instead.</p></header>
+            <div class="grid2">
+              <div><label>Auth key <span class="hint">{{ 'set, leave blank to keep' if profile.ts_authkey_set else 'optional' }}</span></label><input type="password" name="profile_ts_authkey" autocomplete="new-password" placeholder="tskey-auth-..."></div>
+              <div><label>Extra arguments <span class="hint">advanced</span></label><input type="text" name="profile_ts_extra_args" value="{{ profile.ts_extra_args }}"></div>
+            </div>
+          </section>
+
+          <div class="box-actions">
             <button type="submit" class="btn primary">Save changes</button>
-            <span class="spacer"></span>
-            <button type="submit" class="btn subtle danger" form="delete-{{ profile.id }}">Remove exit node</button>
           </div>
+
+          <section class="box danger-box">
+            <header class="box-head"><h3>Remove this exit node</h3><p class="muted small">Deletes its VPN file and credentials. It also disappears from your tailnet once the bridge notices.</p></header>
+            <button type="submit" class="btn danger" form="delete-{{ profile.id }}">Remove exit node</button>
+          </section>
         </form>
         <form class="profile-delete" id="delete-{{ profile.id }}" method="post" action="{{ url_for('delete_profile') }}" data-confirm="Remove this exit node and its VPN credentials?">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -232,6 +260,42 @@
     <div>
       <h1>Settings</h1>
       <p class="muted">Single-exit-node configuration. When profiles exist under Exit nodes, the VPN section here is ignored. Restart the bridge after saving.</p>
+    </div>
+  </div>
+
+  <div class="card" id="webui-tailnet-card" data-status-url="{{ url_for('api_status') }}">
+    <div class="card-head"><h2>This Web UI on your tailnet</h2><span class="status-pill" id="wt-pill"><span class="pill-dot"></span><span id="wt-state">Checking</span></span></div>
+    <p class="muted small">The Web UI is its own Tailscale device, with an IP of its own. It is separate from the exit nodes, so it stays reachable when you switch an exit node off.</p>
+    <div class="box" id="wt-connected" hidden>
+      <div class="kv"><span class="muted">Address</span><a id="wt-link" class="mono" href="#"></a></div>
+      <div class="kv"><span class="muted">Device name</span><span id="wt-host" class="mono"></span></div>
+    </div>
+    <div class="box" id="wt-login" hidden>
+      <p>Sign this device in to your tailnet to get its address.</p>
+      <a class="btn primary" id="wt-login-link" href="#" target="_blank" rel="noopener noreferrer">Open the sign-in page</a>
+    </div>
+    <p class="muted small" id="wt-off" hidden>Not available. The tailnet container is not running, or <code>WEBUI_TAILNET_ENABLED=0</code>. The Web UI is still reachable on the local port.</p>
+  </div>
+
+  <div class="card" id="units-card">
+    <div class="card-head"><h2>Display units</h2></div>
+    <p class="muted small">How speeds and data totals are shown on the Overview. This is saved in this browser only.</p>
+    <div class="grid2">
+      <div>
+        <label for="unit-speed">Speed</label>
+        <select id="unit-speed">
+          <option value="bytes">Bytes per second (KB/s, MB/s, GB/s)</option>
+          <option value="bits">Bits per second (Kbps, Mbps, Gbps)</option>
+        </select>
+      </div>
+      <div>
+        <label for="unit-data">Data used</label>
+        <select id="unit-data">
+          <option value="auto">Automatic (KB, MB, GB, TB)</option>
+          <option value="mb">Always MB</option>
+          <option value="gb">Always GB</option>
+        </select>
+      </div>
     </div>
   </div>
 
