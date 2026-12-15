@@ -1,9 +1,9 @@
 # Use a imagem oficial do Tailscale como base para copiar os binários atualizados
-ARG TAILSCALE_VERSION=1.102.3
+ARG TAILSCALE_VERSION=1.106.6
 FROM tailscale/tailscale:v${TAILSCALE_VERSION} AS tailscale
 
 # Use Alpine Linux para a imagem final (leve e segura)
-FROM alpine:3.23.5
+FROM alpine:3.24.4
 
 # Instalar dependências necessárias para OpenVPN, WireGuard e rede
 RUN apk add --no-cache \
