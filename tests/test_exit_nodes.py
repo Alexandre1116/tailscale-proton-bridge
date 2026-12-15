@@ -361,3 +361,33 @@ def test_settings_save_when_env_is_a_single_file_in_a_read_only_folder(tmp_path,
     webapp.save_env({"TS_HOSTNAME": "new", "AUTO_UPDATE_ENABLED": "true"})
 
     assert env.read_text(encoding="utf-8") == "# keep\nA=1\nTS_HOSTNAME=new\nAUTO_UPDATE_ENABLED=true\n"
+
+
+def test_toast_area_and_update_progress_fields_are_there(ui):
+    page = ui.get("/?skip_wizard=1").get_data(as_text=True)
+
+    assert 'id="toasts"' in page and 'aria-live="polite"' in page
+    state = ui.get("/api/updates").get_json()
+    assert {"progress", "stage", "target_version"} <= set(state)
+
+
+def test_update_progress_from_the_updater_reaches_the_page(ui, tmp_path):
+    (tmp_path / "state.json").write_text(json.dumps({
+        "status": "installing", "progress": 42, "stage": "Building images", "target_version": "v9.9.9",
+        "latest_version": "v9.9.9", "request_id": "abc"}), encoding="utf-8")
+
+    data = ui.get("/api/updates").get_json()
+
+    assert (data["status"], data["progress"], data["stage"], data["request_id"]) == ("installing", 42, "Building images", "abc")
+
+
+def test_node_details_are_split_into_boxes(ui):
+    create(ui)
+    page = ui.get("/?skip_wizard=1").get_data(as_text=True)
+
+    for title in ("Identity", "VPN", "Tailscale", "Remove this exit node"):
+        assert f"<h3>{title}</h3>" in page
+    assert page.count('class="box') >= 4
+    # Same field names as before, so saving keeps working.
+    for name in ("profile_name", "profile_hostname", "profile_vpn_type", "profile_wg_conf", "profile_ts_authkey"):
+        assert f'name="{name}"' in page

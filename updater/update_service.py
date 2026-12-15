@@ -8,6 +8,7 @@ for a clean Git worktree.
 """
 import json
 import os
+import math
 import re
 import subprocess
 import tempfile
@@ -21,7 +22,7 @@ WORKSPACE = os.environ.get("UPDATE_WORKSPACE", "/workspace")
 STATE_PATH = os.environ.get("UPDATE_STATE_PATH", "/state/state.json")
 REQUEST_PATH = os.environ.get("UPDATE_REQUEST_PATH", "/state/request.json")
 REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "Alexandre1116/tailscale-vpn-bridge")
-POLL_INTERVAL = max(int(os.environ.get("UPDATE_POLL_INTERVAL", "30")), 5)
+POLL_INTERVAL = max(int(os.environ.get("UPDATE_POLL_INTERVAL", "5")), 5)
 # The Web UI runs unprivileged; it must read state.json and write request.json.
 STATE_UID = int(os.environ.get("UPDATE_STATE_UID", "100"))
 STATE_GID = int(os.environ.get("UPDATE_STATE_GID", "101"))
@@ -104,6 +105,9 @@ def default_state():
         "error": None,
         "last_update": None,
         "request_id": None,
+        "progress": None,
+        "stage": None,
+        "target_version": None,
     }
 
 
@@ -255,6 +259,8 @@ def install_release(state, requested_tag=None):
 
     state["status"] = "installing"
     state["error"] = None
+    state["progress"], state["stage"] = 5, "Downloading the release"
+    state["target_version"] = tag
     write_state(state)
     status = run(["git", "status", "--porcelain"])
     if status.returncode != 0:
@@ -272,6 +278,8 @@ def install_release(state, requested_tag=None):
             raise RuntimeError(result.stderr.strip() or f"Command failed: {' '.join(command)}")
 
     update_env_version(tag)
+    state["progress"], state["stage"] = 20, "Building images"
+    write_state(state)
     compose = [
         "docker", "compose", "--project-directory", WORKSPACE,
         "--env-file", os.path.join(WORKSPACE, ".env"),
@@ -302,6 +310,33 @@ def own_image():
     return image
 
 
+def helper_progress(log_text):
+    """Turn the update helper's Compose output into (percent, stage).
+
+    The build has no known length, so its share (20 to 70 percent) is an
+    estimate that slows down as steps finish. Restarting the three services is
+    exact: each one reports Recreated and Started.
+    """
+    events = len(re.findall(r"^\s*Container \S+\s+(?:Recreated|Started)\s*$", log_text, re.M))
+    if events or re.search(r"^\s*Container \S+\s+Recreate\s*$", log_text, re.M):
+        return min(99, 70 + round(29 * min(events, 6) / 6)), "Restarting services"
+    steps = len(re.findall(r"^#\d+ DONE", log_text, re.M))
+    return 20 + round(50 * (1 - math.exp(-steps / 25))), "Building images"
+
+
+def update_progress(state):
+    """Refresh progress while the helper runs. Returns True if it changed."""
+    result = run(["docker", "logs", UPDATE_HELPER])
+    percent, stage = helper_progress((result.stdout or "") + (result.stderr or ""))
+    # Never move backwards: logs are read in full each time.
+    percent = max(percent, int(state.get("progress") or 0))
+    if percent == state.get("progress") and stage == state.get("stage"):
+        return False
+    state["progress"], state["stage"] = percent, stage
+    write_state(state)
+    return True
+
+
 def helper_state():
     """Return None without a helper container, else (running, exit_code)."""
     result = run(["docker", "inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", UPDATE_HELPER])
@@ -330,11 +365,13 @@ def collect_update(state):
         state["status"] = "updated"
         state["last_update"] = now_iso()
         state["error"] = None
+        state["progress"], state["stage"] = 100, "Done"
     else:
         logs = run(["docker", "logs", "--tail", "20", UPDATE_HELPER])
         output = (logs.stdout + logs.stderr).strip()
         state["status"] = "error"
         state["error"] = (output or f"Docker Compose update failed with exit code {exit_code}")[-500:]
+        state["stage"] = "Failed"
     write_state(state)
     run(["docker", "rm", "--force", UPDATE_HELPER])
     return "collected"
@@ -383,7 +420,10 @@ def main():
     while True:
         state = read_state()
         if collect_update(state) == "running":
-            time.sleep(POLL_INTERVAL)
+            state = read_state()
+            update_progress(state)
+            # Short sleep so the progress in the Web UI keeps moving.
+            time.sleep(2)
             continue
         state = read_state()
         try:

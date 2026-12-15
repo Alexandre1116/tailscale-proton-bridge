@@ -174,7 +174,7 @@ services:
       - UPDATE_REQUEST_PATH=/state/request.json
       - GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-Alexandre1116/tailscale-vpn-bridge}
       - APP_VERSION=${APP_VERSION:-v1.0.1}
-      - UPDATE_POLL_INTERVAL=${UPDATE_POLL_INTERVAL:-30}
+      - UPDATE_POLL_INTERVAL=${UPDATE_POLL_INTERVAL:-5}
     healthcheck:
       test: ["CMD", "python3", "-c", "import json; json.load(open('/state/state.json'))"]
       interval: 30s

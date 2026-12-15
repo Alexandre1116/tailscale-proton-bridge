@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=asset_version) }}">
 </head>
 <body>
+<div class="toasts" id="toasts" role="region" aria-label="Notifications" aria-live="polite"></div>
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="{{ url_for('index', skip_wizard=1) }}">

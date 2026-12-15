@@ -220,6 +220,9 @@ def update_state_defaults():
         "error": None,
         "last_update": None,
         "request_id": None,
+        "progress": None,
+        "stage": None,
+        "target_version": None,
     }
 
 
