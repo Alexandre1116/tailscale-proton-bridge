@@ -254,7 +254,7 @@ def test_first_run_paths_missing_is_not_an_error(monkeypatch, tmp_path):
     update_service.prepare_profiles_dir()
 
 
-COMPOSE_LOG = (Path(__file__).parent / "data" / "compose-update.log").read_text(encoding="utf-8")
+COMPOSE_LOG = (Path(__file__).parent / "data" / "compose-update.txt").read_text(encoding="utf-8")
 
 
 def test_progress_grows_while_building_and_never_reaches_100_early():
