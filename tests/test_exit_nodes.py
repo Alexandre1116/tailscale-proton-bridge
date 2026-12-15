@@ -346,3 +346,18 @@ def test_the_page_names_no_vpn_provider(ui):
     page = ui.get("/?skip_wizard=1").get_data(as_text=True).lower().replace("tailscale-proton-bridge", "")
 
     assert "proton" not in page
+
+
+def test_settings_save_when_env_is_a_single_file_in_a_read_only_folder(tmp_path, monkeypatch):
+    # Docker bind-mounts ./.env as one file under a read-only /data.
+    env = tmp_path / ".env"
+    env.write_text("# keep\nA=1\nTS_HOSTNAME=old\n", encoding="utf-8")
+    monkeypatch.setattr(webapp, "ENV_PATH", str(env))
+
+    def refuse(*args, **kwargs):
+        raise OSError(30, "Read-only file system")
+
+    monkeypatch.setattr(webapp.tempfile, "mkstemp", refuse)
+    webapp.save_env({"TS_HOSTNAME": "new", "AUTO_UPDATE_ENABLED": "true"})
+
+    assert env.read_text(encoding="utf-8") == "# keep\nA=1\nTS_HOSTNAME=new\nAUTO_UPDATE_ENABLED=true\n"

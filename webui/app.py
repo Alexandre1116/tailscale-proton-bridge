@@ -402,7 +402,19 @@ def save_env(updates):
 
     env_dir = os.path.dirname(ENV_PATH) or "."
     os.makedirs(env_dir, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(prefix=".env.", dir=env_dir, text=True)
+    try:
+        fd, temp_path = tempfile.mkstemp(prefix=".env.", dir=env_dir, text=True)
+    except OSError:
+        # In the container .env is a single file bind-mounted into a read-only
+        # folder: no temporary file can be created next to it and it cannot be
+        # replaced either. Rewrite it in place instead.
+        with open(ENV_PATH, "a+", encoding="utf-8") as f:
+            f.seek(0)
+            f.truncate()
+            f.writelines(new_lines)
+            f.flush()
+            os.fsync(f.fileno())
+        return
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.writelines(new_lines)
