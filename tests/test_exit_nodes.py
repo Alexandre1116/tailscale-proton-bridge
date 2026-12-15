@@ -391,3 +391,30 @@ def test_node_details_are_split_into_boxes(ui):
     # Same field names as before, so saving keeps working.
     for name in ("profile_name", "profile_hostname", "profile_vpn_type", "profile_wg_conf", "profile_ts_authkey"):
         assert f'name="{name}"' in page
+
+
+def test_the_web_ui_has_its_own_tailnet_device(tmp_path, monkeypatch):
+    compose = open("docker-compose.yml", encoding="utf-8").read()
+    assert "webui-tailscale:" in compose
+    assert "TS_USERSPACE" not in compose  # userspace is chosen by the script, not by env
+    block = compose.split("webui-tailscale:")[1].split("\n  webui:")[0]
+    assert "cap_drop" in block and "- ALL" in block
+    assert "network_mode" not in block  # its own address, not the bridge's
+    assert "webui-tailscale-run:/run/webui-ts:ro" in compose  # the UI only reads it
+
+
+def test_status_reports_the_tailnet_address_of_the_web_ui(ui, monkeypatch):
+    monkeypatch.setattr(webapp, "read_webui_tailnet", lambda: {"available": True, "state": "connected", "ip": "100.64.1.2", "hostname": "ui", "auth_url": "", "url": "http://100.64.1.2"})
+    data = ui.get("/api/status").get_json()
+    assert data["webui_tailnet"]["ip"] == "100.64.1.2"
+
+
+def test_tailnet_state_is_unavailable_without_the_socket(monkeypatch, tmp_path):
+    monkeypatch.setattr(webapp, "WEBUI_TS_SOCKET", str(tmp_path / "none.sock"))
+    assert webapp.read_webui_tailnet()["available"] is False
+
+
+def test_settings_page_shows_the_tailnet_card(ui, tmp_path):
+    (tmp_path / ".env").write_text("VPN_TYPE=wireguard\nSETUP_COMPLETE=1\n")
+    html = ui.get("/").get_data(as_text=True)
+    assert 'id="webui-tailnet-card"' in html and "wt-login-link" in html

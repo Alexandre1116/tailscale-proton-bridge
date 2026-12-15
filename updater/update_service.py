@@ -284,7 +284,7 @@ def install_release(state, requested_tag=None):
         "docker", "compose", "--project-directory", WORKSPACE,
         "--env-file", os.path.join(WORKSPACE, ".env"),
         "-f", os.path.join(WORKSPACE, "docker-compose.yml"),
-        "up", "-d", "--build", "vpn-tailscale-bridge", "webui", "updater",
+        "up", "-d", "--build", "vpn-tailscale-bridge", "webui-tailscale", "webui", "updater",
     ]
     # Compose recreates this container, which would kill a Compose process
     # running inside it and leave the stack stopped. Run it in a detached

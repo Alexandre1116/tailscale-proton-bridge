@@ -146,7 +146,7 @@ def test_install_runs_compose_in_a_detached_helper(monkeypatch, tmp_path):
     assert helper_command[:4] == ["docker", "run", "--detach", "--name"]
     assert "sha256:updater" in helper_command
     assert "DOCKER_CONFIG=/tmp/.docker" in helper_command
-    assert helper_command[-3:] == ["vpn-tailscale-bridge", "webui", "updater"]
+    assert helper_command[-4:] == ["vpn-tailscale-bridge", "webui-tailscale", "webui", "updater"]
     assert state["status"] == "installing"
 
 

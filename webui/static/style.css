@@ -392,3 +392,6 @@ label.check input { margin-top: 3px; }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } .progress > span { transition: none; } }
 @media (max-width: 760px) { .toasts { top: auto; bottom: 10px; right: 8px; left: 8px; width: auto; flex-direction: column-reverse; } .toast-close { width: 32px; height: 32px; } }
 .toast-body { flex: 1; min-width: 0; }
+
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.kv:last-child { border-bottom: 0; }

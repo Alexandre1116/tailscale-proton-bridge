@@ -214,7 +214,29 @@
     pill.classList.add(kind);
   }
 
+  function renderWebuiTailnet(t) {
+    var card = document.getElementById("webui-tailnet-card");
+    if (!card) return;
+    t = t || {};
+    var pill = document.getElementById("wt-pill");
+    var labels = { connected: "Connected", "needs-login": "Needs sign-in", starting: "Starting", stopped: "Stopped" };
+    var text = t.available ? (labels[t.state] || t.state) : "Not running";
+    setText("wt-state", text);
+    if (pill) pill.className = "status-pill " + (t.state === "connected" ? "ok" : (t.available ? "pending" : "off"));
+    var connected = t.state === "connected" && t.ip;
+    document.getElementById("wt-connected").hidden = !connected;
+    document.getElementById("wt-login").hidden = !(t.state === "needs-login" && t.auth_url);
+    document.getElementById("wt-off").hidden = !!t.available;
+    if (connected) {
+      var link = document.getElementById("wt-link");
+      link.href = t.url; link.textContent = t.ip;
+      setText("wt-host", t.hostname || "");
+    }
+    if (t.auth_url) document.getElementById("wt-login-link").href = t.auth_url;
+  }
+
   function applyStatus(data) {
+    renderWebuiTailnet(data.webui_tailnet);
     var profiles = Array.isArray(data.profiles) ? data.profiles : [];
     var active = profiles.filter(function (p) { return p.enabled !== false; });
     var online = active.filter(function (p) { return p.connected; }).length;

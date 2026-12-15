@@ -263,6 +263,20 @@
     </div>
   </div>
 
+  <div class="card" id="webui-tailnet-card" data-status-url="{{ url_for('api_status') }}">
+    <div class="card-head"><h2>This Web UI on your tailnet</h2><span class="status-pill" id="wt-pill"><span class="pill-dot"></span><span id="wt-state">Checking</span></span></div>
+    <p class="muted small">The Web UI is its own Tailscale device, with an IP of its own. It is separate from the exit nodes, so it stays reachable when you switch an exit node off.</p>
+    <div class="box" id="wt-connected" hidden>
+      <div class="kv"><span class="muted">Address</span><a id="wt-link" class="mono" href="#"></a></div>
+      <div class="kv"><span class="muted">Device name</span><span id="wt-host" class="mono"></span></div>
+    </div>
+    <div class="box" id="wt-login" hidden>
+      <p>Sign this device in to your tailnet to get its address.</p>
+      <a class="btn primary" id="wt-login-link" href="#" target="_blank" rel="noopener noreferrer">Open the sign-in page</a>
+    </div>
+    <p class="muted small" id="wt-off" hidden>Not available. The tailnet container is not running, or <code>WEBUI_TAILNET_ENABLED=0</code>. The Web UI is still reachable on the local port.</p>
+  </div>
+
   <form id="configuration-form" method="post" action="{{ url_for('save') }}" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
