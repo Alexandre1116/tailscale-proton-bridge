@@ -53,7 +53,7 @@ The Web UI follows your system's light or dark setting.
 
 ## Upgrading from v0.2.x (formerly "Tailscale Proton Bridge")
 
-v1.0.1 renames the project to **Tailscale VPN Bridge** and adds a sign-in page and a new Web UI. Existing installs upgrade in place, by the Web UI updater or by hand, and keep working with no manual steps:
+v1.0.0 renamed the project to **Tailscale VPN Bridge** and added a sign-in page and a new Web UI. Existing installs upgrade in place, by the Web UI updater or by hand, and keep working with no manual steps:
 
 - Your `.env`, VPN files, credentials, profiles and Tailscale identity (the `tailscale-bridge-data` volume) are not touched.
 - `protonvpn.conf`, `protonvpn.ovpn`, `PROTONVPN_USER` and `PROTONVPN_PASSWORD` (and the `*_FILE` variants) still work. New installs use `vpn.conf`, `vpn.ovpn`, `VPN_USER` and `VPN_PASSWORD`. Any other `*.conf` or `*.ovpn` file in the VPN folders is picked up too.
