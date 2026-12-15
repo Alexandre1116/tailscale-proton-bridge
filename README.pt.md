@@ -8,7 +8,7 @@
 [![VPN](https://img.shields.io/badge/VPN-WireGuard_%2F_OpenVPN-informational)](#)
 [![Multi-Arch](https://img.shields.io/badge/arch-amd64%20%7C%20arm64-brightgreen)](#)
 
-Release atual: [`v1.0.0`](https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/tag/v1.0.0)
+Release atual: [`v1.0.1`](https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/tag/v1.0.1)
 
 Este projeto permite criar um container Docker que funciona como uma ponte (bridge) entre o **Proton VPN** (incluindo o plano **Free/Gratuito**) e a sua rede privada **Tailscale (Tailnet)**, atuando como um **Exit Node** (Nó de Saída). 
 
@@ -191,7 +191,7 @@ O dashboard também mostra o número de dispositivos com sessões encaminhadas a
 O updater é um serviço separado. Apenas ele tem acesso ao Docker socket; a Web UI comunica através de `./updater/state`. Em Linux/Synology, defina no `.env` o caminho absoluto do projeto no anfitrião:
 
 ```dotenv
-APP_VERSION=v1.0.0
+APP_VERSION=v1.0.1
 GITHUB_REPOSITORY=Alexandre1116/tailscale-vpn-bridge
 AUTO_UPDATE_ENABLED=0
 AUTO_UPDATE_HOUR=03:00

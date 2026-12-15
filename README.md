@@ -10,7 +10,7 @@
 [![VPN](https://img.shields.io/badge/VPN-WireGuard_%2F_OpenVPN-informational)](#)
 [![Multi-Arch](https://img.shields.io/badge/arch-amd64%20%7C%20arm64-brightgreen)](#)
 
-Current release: [`v1.0.0`](https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/tag/v1.0.0)
+Current release: [`v1.0.1`](https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/tag/v1.0.1)
 
 Route your private Tailscale traffic through **any VPN provider** that gives you a WireGuard `.conf` or an OpenVPN `.ovpn` file (Proton VPN, Mullvad, NordVPN, IVPN, Windscribe, your own server, and so on) via a lightweight Docker exit node.
 
@@ -53,7 +53,7 @@ The Web UI follows your system's light or dark setting.
 
 ## Upgrading from v0.2.x (formerly "Tailscale Proton Bridge")
 
-v1.0.0 renames the project to **Tailscale VPN Bridge** and adds a sign-in page and a new Web UI. Existing installs upgrade in place, by the Web UI updater or by hand, and keep working with no manual steps:
+v1.0.1 renames the project to **Tailscale VPN Bridge** and adds a sign-in page and a new Web UI. Existing installs upgrade in place, by the Web UI updater or by hand, and keep working with no manual steps:
 
 - Your `.env`, VPN files, credentials, profiles and Tailscale identity (the `tailscale-bridge-data` volume) are not touched.
 - `protonvpn.conf`, `protonvpn.ovpn`, `PROTONVPN_USER` and `PROTONVPN_PASSWORD` (and the `*_FILE` variants) still work. New installs use `vpn.conf`, `vpn.ovpn`, `VPN_USER` and `VPN_PASSWORD`. Any other `*.conf` or `*.ovpn` file in the VPN folders is picked up too.
@@ -216,7 +216,7 @@ set the absolute project path in `.env` so Docker Compose can resolve build and
 bind-mount paths from the updater container:
 
 ```dotenv
-APP_VERSION=v1.0.0
+APP_VERSION=v1.0.1
 GITHUB_REPOSITORY=Alexandre1116/tailscale-vpn-bridge
 AUTO_UPDATE_ENABLED=0
 AUTO_UPDATE_HOUR=03:00
