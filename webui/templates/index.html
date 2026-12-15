@@ -277,6 +277,28 @@
     <p class="muted small" id="wt-off" hidden>Not available. The tailnet container is not running, or <code>WEBUI_TAILNET_ENABLED=0</code>. The Web UI is still reachable on the local port.</p>
   </div>
 
+  <div class="card" id="units-card">
+    <div class="card-head"><h2>Display units</h2></div>
+    <p class="muted small">How speeds and data totals are shown on the Overview. This is saved in this browser only.</p>
+    <div class="grid2">
+      <div>
+        <label for="unit-speed">Speed</label>
+        <select id="unit-speed">
+          <option value="bytes">Bytes per second (KB/s, MB/s, GB/s)</option>
+          <option value="bits">Bits per second (Kbps, Mbps, Gbps)</option>
+        </select>
+      </div>
+      <div>
+        <label for="unit-data">Data used</label>
+        <select id="unit-data">
+          <option value="auto">Automatic (KB, MB, GB, TB)</option>
+          <option value="mb">Always MB</option>
+          <option value="gb">Always GB</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
   <form id="configuration-form" method="post" action="{{ url_for('save') }}" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 

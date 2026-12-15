@@ -24,8 +24,23 @@
     return text.replace(".0 ", " ");
   }
 
+  // Display units are a per-browser choice: speed in bytes or bits, totals in auto/MB/GB.
+  var units = { speed: "bytes", data: "auto" };
+  try {
+    var savedUnits = JSON.parse(localStorage.getItem("display-units") || "{}");
+    if (savedUnits.speed === "bits" || savedUnits.speed === "bytes") units.speed = savedUnits.speed;
+    if (["auto", "mb", "gb"].indexOf(savedUnits.data) !== -1) units.data = savedUnits.data;
+  } catch (e) { /* storage unavailable or damaged: keep the defaults */ }
+
   function formatRate(value) {
     if (!isFinite(value) || value < 0) value = 0;
+    if (units.speed === "bits") {
+      var bits = value * 8;
+      if (bits < 1000) return Math.round(bits) + " bps";
+      if (bits < 1e6) return (bits / 1e3).toFixed(1) + " Kbps";
+      if (bits < 1e9) return (bits / 1e6).toFixed(1) + " Mbps";
+      return (bits / 1e9).toFixed(2) + " Gbps";
+    }
     if (value < 1024) return Math.round(value) + " B/s";
     if (value < 1024 * 1024) return (value / 1024).toFixed(1) + " KB/s";
     if (value < 1024 * 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + " MB/s";
@@ -35,6 +50,8 @@
   function formatData(value) {
     var n = Number(value);
     if (!isFinite(n) || n < 0) n = 0;
+    if (units.data === "mb") return (n / 1e6).toFixed(n < 1e8 ? 1 : 0) + " MB";
+    if (units.data === "gb") return (n / 1e9).toFixed(n < 1e10 ? 2 : 1) + " GB";
     if (n < 1000 * 1000) return (n / 1000).toFixed(0) + " KB";
     if (n < 1000 * 1000 * 1000) return (n / 1e6).toFixed(1) + " MB";
     if (n < 1000 * 1000 * 1000 * 1000) return (n / 1e9).toFixed(2) + " GB";
@@ -76,12 +93,25 @@
       draw();
     }
 
+    // The top of the axis follows the busiest sample in view: the next round
+    // number above it, in the unit being shown (1024 steps for bytes, 1000 for bits).
     function niceMax(value) {
-      if (value <= 0) return 1024;
-      var exp = Math.pow(1024, Math.floor(Math.log(value) / Math.log(1024)));
-      var scaled = value / exp;
-      var step = scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10;
-      return step * exp;
+      var bits = units.speed === "bits";
+      var base = bits ? 1000 : 1024;
+      var v = value * (bits ? 8 : 1);
+      if (!isFinite(v) || v <= 0) return bits ? 125 : 1024; // 1 Kbps or 1 KB/s when idle
+      var exp = Math.pow(base, Math.floor(Math.log(v) / Math.log(base)));
+      var scaled = v / exp; // 1 up to the base, in the unit being shown
+      // Fine steps, so the top sits close to the peak. Each divides by 4 cleanly for the grid lines.
+      var marks = [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8];
+      var step = base;
+      for (var decade = 1; decade <= 100 && step === base; decade *= 10) {
+        for (var i = 0; i < marks.length; i++) {
+          if (marks[i] * decade >= scaled) { step = marks[i] * decade; break; }
+        }
+      }
+      if (step > base) step = base;
+      return (step * exp) / (bits ? 8 : 1);
     }
 
     function draw() {
@@ -196,6 +226,22 @@
     if (data.usage && data.usage.since) {
       setText("usage-since", "Counted through the VPN since " + data.usage.since);
     }
+  }
+
+  function setupUnitChoices() {
+    var speed = document.getElementById("unit-speed");
+    var data = document.getElementById("unit-data");
+    if (!speed || !data) return;
+    speed.value = units.speed;
+    data.value = units.data;
+    function changed() {
+      units.speed = speed.value;
+      units.data = data.value;
+      try { localStorage.setItem("display-units", JSON.stringify(units)); } catch (e) { /* not saved, still applied now */ }
+      refreshTraffic();
+    }
+    speed.addEventListener("change", changed);
+    data.addEventListener("change", changed);
   }
 
   function refreshTraffic() {
@@ -374,6 +420,7 @@
     if (!panel) return;
     var canvas = document.getElementById("traffic-chart");
     if (canvas) chart = createChart(canvas);
+    setupUnitChoices();
     refreshStatus();
     var interval = Number(panel.dataset.pollInterval);
     if (!Number.isSafeInteger(interval) || interval < 1 || interval > 2147483) interval = 2;

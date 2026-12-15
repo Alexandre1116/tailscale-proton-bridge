@@ -418,3 +418,18 @@ def test_settings_page_shows_the_tailnet_card(ui, tmp_path):
     (tmp_path / ".env").write_text("VPN_TYPE=wireguard\nSETUP_COMPLETE=1\n")
     html = ui.get("/").get_data(as_text=True)
     assert 'id="webui-tailnet-card"' in html and "wt-login-link" in html
+
+
+def test_settings_offers_display_units_and_the_script_applies_them(ui, tmp_path):
+    (tmp_path / ".env").write_text("VPN_TYPE=wireguard\nSETUP_COMPLETE=1\n")
+    html = ui.get("/").get_data(as_text=True)
+    assert 'id="unit-speed"' in html and 'value="bits"' in html and 'value="gb"' in html
+    js = open("webui/static/app.js", encoding="utf-8").read()
+    assert "localStorage" in js and "Mbps" in js and "units.data" in js
+
+
+def test_chart_scale_follows_the_traffic_instead_of_a_fixed_ceiling():
+    js = open("webui/static/app.js", encoding="utf-8").read()
+    body = js.split("function niceMax(value)")[1].split("function draw()")[0]
+    assert "10 * 1024" not in body and "10485760" not in body
+    assert "units.speed" in body  # the axis follows the unit shown
