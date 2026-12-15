@@ -180,7 +180,9 @@ def test_multi_profile_local_probes_are_pinned_to_their_tunnel():
 
     # IP%iface binds the source address and pins the device, so a probe can
     # only succeed over the profile's own tunnel.
-    assert 'curl --interface "${ip}%${iface}"' in supervisor
+    assert 'curl --interface "ifhost!${iface}!${ip}"' in supervisor
+    # "ip%iface" is not curl syntax (the % is for IPv6 scopes): it fails to bind
+    assert '${ip}%${iface}' not in supervisor
     # Verified on the shipped image (Alpine 3.23, curl 8.22.0/musl):
     # --interface <IPv4>%<iface> binds address+device and returns rc=0,
     # while a device-only --interface %<iface> fails with curl (45).
