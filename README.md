@@ -36,6 +36,21 @@ graph LR
 
 ---
 
+## See it before you install it
+
+A 75-second tour of the first setup on a clean install: sign in, the four-step wizard, and your first exit node. Click a picture to play the video.
+
+<table>
+  <tr>
+    <td align="center"><a href="docs/media/first-setup-light.mp4"><img src="docs/media/first-setup-light.png" alt="Light mode: first setup" width="440"></a><br><sub>Light mode</sub></td>
+    <td align="center"><a href="docs/media/first-setup-dark.mp4"><img src="docs/media/first-setup-dark.png" alt="Dark mode: first setup" width="440"></a><br><sub>Dark mode</sub></td>
+  </tr>
+</table>
+
+The Web UI follows your system's light or dark setting.
+
+---
+
 ## Upgrading from v0.2.x (formerly "Tailscale Proton Bridge")
 
 v1.0.0 renames the project to **Tailscale VPN Bridge** and adds a sign-in page and a new Web UI. Existing installs upgrade in place, by the Web UI updater or by hand, and keep working with no manual steps:
