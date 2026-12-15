@@ -229,3 +229,26 @@ def test_startup_keeps_a_collected_update_result(monkeypatch, tmp_path):
 
     assert checks == []
     assert update_service.read_state()["error"] == "build failed"
+
+
+def test_first_run_paths_are_handed_to_the_web_ui(monkeypatch, tmp_path):
+    # On a fresh clone Docker makes vpn/* root-owned and .env is the user's.
+    # The setup wizard saves into all of them as the unprivileged Web UI user.
+    for name in ("profiles", "wireguard", "openvpn"):
+        (tmp_path / "vpn" / name).mkdir(parents=True)
+    (tmp_path / ".env").write_text("A=1\n", encoding="utf-8")
+    os.chmod(tmp_path / ".env", 0o644)
+    owners = []
+    monkeypatch.setattr(update_service, "WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(update_service.os, "chown", lambda path, uid, gid: owners.append((os.path.relpath(path, tmp_path), uid, gid)), raising=False)
+
+    update_service.prepare_profiles_dir()
+
+    assert sorted(owners) == sorted([(".env", 100, 101), ("vpn/openvpn", 100, 101), ("vpn/profiles", 100, 101), ("vpn/wireguard", 100, 101)])
+    assert stat.S_IMODE(os.stat(tmp_path / ".env").st_mode) == 0o600
+
+
+def test_first_run_paths_missing_is_not_an_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(update_service, "WORKSPACE", str(tmp_path))
+
+    update_service.prepare_profiles_dir()
