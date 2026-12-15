@@ -1,6 +1,14 @@
+<div align="center">
+
+<img src="docs/media/logo.svg" alt="Tailscale VPN Bridge" width="112" height="112">
+
 # Tailscale VPN Bridge
 
-[English](README.md) | **Português**
+**Encaminhe o tráfego privado do Tailscale por qualquer fornecedor WireGuard ou OpenVPN, com um container Docker por exit node.**
+
+<a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/latest">Releases</a> &middot; <a href="#instalação-rápida-recomendada-via-cli">Instalação rápida</a> &middot; <a href="#web-ui-de-configuração">Web UI</a> &middot; <a href="README.md">English</a>
+
+<a href="https://buymeacoffee.com/alexandre1116"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me a Coffee"></a>
 
 [![Docker Build](https://img.shields.io/badge/docker-ready-blue.svg?logo=docker)](https://www.docker.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -8,11 +16,13 @@
 [![VPN](https://img.shields.io/badge/VPN-WireGuard_%2F_OpenVPN-informational)](#)
 [![Multi-Arch](https://img.shields.io/badge/arch-amd64%20%7C%20arm64-brightgreen)](#)
 
+</div>
+
+O Tailscale VPN Bridge transforma um ficheiro WireGuard <code>.conf</code> ou OpenVPN <code>.ovpn</code> num exit node do Tailscale. Adiciona os nós numa Web UI com configuração guiada, liga ou desliga cada um e vê o tráfego em tempo real. Qualquer dispositivo da sua tailnet pode usar o nó, e o tráfego de internet sai pelo seu fornecedor de VPN.
+
+Cada exit node é um dispositivo Tailscale com IP próprio, tal como a Web UI. Funciona com Proton VPN, Mullvad, NordVPN, IVPN, Windscribe ou o seu próprio servidor.
+
 Release atual: [`v1.1.0`](https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/tag/v1.1.0)
-
-Este projeto permite criar um container Docker que funciona como uma ponte (bridge) entre o **Proton VPN** (incluindo o plano **Free/Gratuito**) e a sua rede privada **Tailscale (Tailnet)**, atuando como um **Exit Node** (Nó de Saída). 
-
-Quando se liga a este Exit Node através de qualquer dispositivo da sua Tailnet (telemóvel, portátil, etc.), todo o seu tráfego de internet será encriptado e encaminhado através dos servidores da Proton VPN.
 
 Esta versão beta destina-se à validação nas plataformas indicadas na matriz
 abaixo. Teste o bloqueio de tráfego quando a VPN cai antes de usar a bridge
@@ -29,23 +39,23 @@ graph LR
         C -->|iptables NAT & Kill Switch| D[🔒 WireGuard / OpenVPN]
     end
 
-    subgraph ProtonNetwork ["Rede Proton VPN"]
-        D -->|Túnel Encriptado| E[🌍 Servidor Proton VPN]
+    subgraph VPNNetwork ["Fornecedor de VPN"]
+        D -->|Túnel Encriptado| E[🌍 Servidor VPN]
     end
 
-    E -->|IP público via Proton| F[🌐 Internet Pública]
+    E -->|IP público da VPN| F[🌐 Internet Pública]
 ```
 
 ---
 
 ## Veja antes de instalar
 
-Uma visita de 75 segundos ao primeiro arranque numa instalação limpa: iniciar sessão, o assistente em quatro passos e o primeiro exit node. Clique numa imagem para ver o vídeo.
+Uma visita de 2 minutos ao primeiro arranque numa instalação limpa: iniciar sessão, o assistente em quatro passos, o primeiro exit node, a adição de um segundo com código QR e as Definições. Reproduz-se aqui mesmo. Clique numa imagem para abrir o vídeo em qualidade total.
 
 <table>
   <tr>
-    <td align="center"><a href="docs/media/first-setup-light.mp4"><img src="docs/media/first-setup-light.png" alt="Modo claro: primeiro arranque" width="440"></a><br><sub>Modo claro</sub></td>
-    <td align="center"><a href="docs/media/first-setup-dark.mp4"><img src="docs/media/first-setup-dark.png" alt="Modo escuro: primeiro arranque" width="440"></a><br><sub>Modo escuro</sub></td>
+    <td align="center"><a href="docs/media/first-setup-light.mp4"><img src="docs/media/first-setup-light.gif" alt="Modo claro: primeiro arranque" width="440"></a><br><sub>Modo claro</sub></td>
+    <td align="center"><a href="docs/media/first-setup-dark.mp4"><img src="docs/media/first-setup-dark.gif" alt="Modo escuro: primeiro arranque" width="440"></a><br><sub>Modo escuro</sub></td>
   </tr>
 </table>
 
