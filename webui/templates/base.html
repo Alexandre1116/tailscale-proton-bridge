@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>{% block title %}Tailscale VPN Bridge{% endblock %}</title>
-<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
-<link rel="apple-touch-icon" href="{{ url_for('static', filename='logo.svg') }}">
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg', v=asset_version) }}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='logo.svg', v=asset_version) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=asset_version) }}">
 </head>
 <body>
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="{{ url_for('index', skip_wizard=1) }}">
-      <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="28" height="28">
+      <img src="{{ url_for('static', filename='logo.svg', v=asset_version) }}" alt="" width="28" height="28">
       <span>Tailscale VPN Bridge</span>
     </a>
     <nav class="tabs" id="main-tabs" aria-label="Sections">

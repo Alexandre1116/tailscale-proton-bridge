@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Sign in - Tailscale VPN Bridge</title>
-<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg', v=asset_version) }}" type="image/svg+xml">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=app_version) }}">
 </head>
 <body class="login-body">
 <main class="login-card">
-  <img class="login-logo" src="{{ url_for('static', filename='logo.svg') }}" alt="" width="44" height="44">
+  <img class="login-logo" src="{{ url_for('static', filename='logo.svg', v=asset_version) }}" alt="" width="44" height="44">
   <h1>Sign in to Tailscale VPN Bridge</h1>
   <p class="muted">Use the Web UI credentials from your <code>.env</code> file.</p>
 
