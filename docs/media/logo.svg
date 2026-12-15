@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Tailscale VPN Bridge</title>
+  <rect width="128" height="128" rx="26" fill="#1f1e1e"/>
+  <g fill="#faf9f8">
+    <circle cx="36" cy="36" r="9" opacity=".35"/><circle cx="64" cy="36" r="9"/><circle cx="92" cy="36" r="9" opacity=".35"/>
+    <circle cx="36" cy="64" r="9"/><circle cx="64" cy="64" r="9" opacity=".35"/><circle cx="92" cy="64" r="9"/>
+    <circle cx="36" cy="92" r="9" opacity=".35"/><circle cx="64" cy="92" r="9"/><circle cx="92" cy="92" r="9" opacity=".35"/>
+  </g>
+</svg>

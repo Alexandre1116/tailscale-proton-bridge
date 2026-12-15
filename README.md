@@ -1,8 +1,14 @@
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/alexandre1116)
+<div align="center">
+
+<img src="docs/media/logo.svg" alt="Tailscale VPN Bridge" width="112" height="112">
 
 # Tailscale VPN Bridge
 
-**English** | [Português](README.pt.md)
+**Route your private Tailscale traffic through any WireGuard or OpenVPN provider, using one Docker container per exit node.**
+
+<a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/latest">Releases</a> &middot; <a href="#quick-start-cli-wizard">Quick start</a> &middot; <a href="#web-ui-dashboard">Web UI</a> &middot; <a href="README.pt.md">Português</a>
+
+<a href="https://buymeacoffee.com/alexandre1116"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me a Coffee"></a>
 
 [![Docker Build](https://img.shields.io/badge/docker-ready-blue.svg?logo=docker)](https://www.docker.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -10,11 +16,13 @@
 [![VPN](https://img.shields.io/badge/VPN-WireGuard_%2F_OpenVPN-informational)](#)
 [![Multi-Arch](https://img.shields.io/badge/arch-amd64%20%7C%20arm64-brightgreen)](#)
 
+</div>
+
+Tailscale VPN Bridge turns a WireGuard <code>.conf</code> or an OpenVPN <code>.ovpn</code> file into a Tailscale exit node. You add nodes from a Web UI with a guided setup, switch each one on or off, and watch live traffic. Any device on your tailnet can then use the node, and its internet traffic leaves through your VPN provider.
+
+Each exit node is its own Tailscale device with its own IP, and so is the Web UI. Works with Proton VPN, Mullvad, NordVPN, IVPN, Windscribe or your own server.
+
 Current release: [`v1.1.0`](https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/tag/v1.1.0)
-
-Route your private Tailscale traffic through **any VPN provider** that gives you a WireGuard `.conf` or an OpenVPN `.ovpn` file (Proton VPN, Mullvad, NordVPN, IVPN, Windscribe, your own server, and so on) via a lightweight Docker exit node.
-
-Whenever any device on your Tailnet (smartphone, laptop, tablet) connects to this Exit Node, its internet traffic leaves through your VPN provider.
 
 ```mermaid
 graph LR
@@ -38,12 +46,12 @@ graph LR
 
 ## See it before you install it
 
-A 75-second tour of the first setup on a clean install: sign in, the four-step wizard, and your first exit node. Click a picture to play the video.
+A 2-minute tour of the first setup on a clean install: sign in, the four-step wizard, your first exit node, adding a second one with a QR code, and the Settings. It plays right here. Click a picture to open the full-quality video.
 
 <table>
   <tr>
-    <td align="center"><a href="docs/media/first-setup-light.mp4"><img src="docs/media/first-setup-light.png" alt="Light mode: first setup" width="440"></a><br><sub>Light mode</sub></td>
-    <td align="center"><a href="docs/media/first-setup-dark.mp4"><img src="docs/media/first-setup-dark.png" alt="Dark mode: first setup" width="440"></a><br><sub>Dark mode</sub></td>
+    <td align="center"><a href="docs/media/first-setup-light.mp4"><img src="docs/media/first-setup-light.gif" alt="Light mode: first setup" width="440"></a><br><sub>Light mode</sub></td>
+    <td align="center"><a href="docs/media/first-setup-dark.mp4"><img src="docs/media/first-setup-dark.gif" alt="Dark mode: first setup" width="440"></a><br><sub>Dark mode</sub></td>
   </tr>
 </table>
 
