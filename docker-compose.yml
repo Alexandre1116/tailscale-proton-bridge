@@ -1,7 +1,7 @@
 services:
   vpn-tailscale-bridge:
     build: .
-    container_name: protonvpn-tailscale-bridge
+    container_name: tailscale-vpn-bridge
     restart: unless-stopped
     # Privilégios mínimos necessários para criar túneis VPN, gerir tabelas de
     # iptables e anunciar rotas, em vez de 'privileged: true' (que dá acesso
@@ -34,7 +34,7 @@ services:
       - net.ipv6.conf.default.disable_ipv6=1
 
     volumes:
-      # Pastas onde colocará as configurações de VPN (.conf para WireGuard ou .ovpn/.txt para OpenVPN)
+      # Pastas onde colocará as configurações de VPN (qualquer .conf WireGuard ou .ovpn OpenVPN, de qualquer fornecedor)
       - ./vpn/wireguard:/etc/wireguard:ro
       - ./vpn/openvpn:/etc/openvpn:ro
       # Perfis multi-localização, cada um com a sua VPN e identidade Tailscale.
@@ -52,13 +52,19 @@ services:
       # Chave de autenticação gerada na consola do Tailscale (tskey-auth-...)
       - TS_AUTHKEY=${TS_AUTHKEY}
       # Nome do dispositivo que aparecerá na sua Tailnet
+      # Fallback antigo mantido de propósito: instalações sem TS_HOSTNAME no .env não mudam de nome.
       - TS_HOSTNAME=${TS_HOSTNAME:-protonvpn-bridge}
       # Credenciais OpenVPN (caso utilize OpenVPN sem ficheiro credentials.txt)
-      - PROTONVPN_USER=${PROTONVPN_USER}
-      - PROTONVPN_PASSWORD=${PROTONVPN_PASSWORD}
-      - TS_AUTHKEY_FILE=${TS_AUTHKEY_FILE:-}
+      - VPN_USER=${VPN_USER:-}
+      - VPN_PASSWORD=${VPN_PASSWORD:-}
+      - VPN_USER_FILE=${VPN_USER_FILE:-}
+      - VPN_PASSWORD_FILE=${VPN_PASSWORD_FILE:-}
+      # Nomes antigos (até v0.2.x). Continuam a funcionar para não partir instalações existentes.
+      - PROTONVPN_USER=${PROTONVPN_USER:-}
+      - PROTONVPN_PASSWORD=${PROTONVPN_PASSWORD:-}
       - PROTONVPN_USER_FILE=${PROTONVPN_USER_FILE:-}
       - PROTONVPN_PASSWORD_FILE=${PROTONVPN_PASSWORD_FILE:-}
+      - TS_AUTHKEY_FILE=${TS_AUTHKEY_FILE:-}
       - VPN_CHECK_INTERVAL=${VPN_CHECK_INTERVAL:-30}
       - VPN_FAILURE_THRESHOLD=${VPN_FAILURE_THRESHOLD:-3}
       - VPN_HEALTHCHECK_URL=${VPN_HEALTHCHECK_URL:-https://api.ipify.org}
@@ -86,7 +92,7 @@ services:
 
   webui:
     build: ./webui
-    container_name: protonvpn-tailscale-webui
+    container_name: tailscale-vpn-webui
     restart: unless-stopped
     read_only: true
     cap_drop:
@@ -124,7 +130,7 @@ services:
       - WEBUI_BIND_ADDRESS=${WEBUI_BIND_ADDRESS:-0.0.0.0}
       - WEBUI_ALLOWED_CIDRS=${WEBUI_ALLOWED_CIDRS:-}
       - STATUS_UPDATE_INTERVAL=${STATUS_UPDATE_INTERVAL:-2}
-      - APP_VERSION=${APP_VERSION:-v0.2.2}
+      - APP_VERSION=${APP_VERSION:-v0.3.0}
       - GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-Alexandre1116/tailscale-proton-bridge}
       - UPDATE_STATE_PATH=/data/update-state/state.json
       - UPDATE_REQUEST_PATH=/data/update-state/request.json
@@ -141,7 +147,7 @@ services:
 
   updater:
     build: ./updater
-    container_name: protonvpn-tailscale-updater
+    container_name: tailscale-vpn-updater
     restart: unless-stopped
     read_only: true
     security_opt:
@@ -164,7 +170,7 @@ services:
       - UPDATE_STATE_PATH=/state/state.json
       - UPDATE_REQUEST_PATH=/state/request.json
       - GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-Alexandre1116/tailscale-proton-bridge}
-      - APP_VERSION=${APP_VERSION:-v0.2.2}
+      - APP_VERSION=${APP_VERSION:-v0.3.0}
       - UPDATE_POLL_INTERVAL=${UPDATE_POLL_INTERVAL:-30}
     healthcheck:
       test: ["CMD", "python3", "-c", "import json; json.load(open('/state/state.json'))"]

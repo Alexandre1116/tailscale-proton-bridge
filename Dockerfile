@@ -39,6 +39,7 @@ RUN mkdir -p /etc/wireguard /etc/openvpn /var/lib/tailscale /var/run/tailscale
 COPY entrypoint.sh /entrypoint.sh
 COPY multi-entrypoint.sh /multi-entrypoint.sh
 COPY healthcheck.sh /healthcheck.sh
+COPY lib/vpn-files.sh /usr/local/lib/vpn-files.sh
 RUN chmod +x /entrypoint.sh
 RUN chmod +x /multi-entrypoint.sh
 RUN chmod +x /healthcheck.sh

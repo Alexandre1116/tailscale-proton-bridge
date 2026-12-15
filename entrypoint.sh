@@ -5,10 +5,10 @@ set -e
 umask 077
 
 echo "============================================="
-echo "   Tailscale - Proton VPN Bridge Exit Node   "
+echo "     Tailscale VPN Bridge - Exit Node        "
 echo "============================================="
 
-WG_RUNNING_CONF="/tmp/protonvpn.conf"
+WG_RUNNING_CONF="/tmp/wgvpn.conf"
 STATUS_WRITER_PID=""
 STATUS_UPDATE_INTERVAL="${STATUS_UPDATE_INTERVAL:-2}"
 # Resolvidores usados quando o DNS do túnel não responde. Continuam a sair
@@ -33,7 +33,7 @@ if [ "${#STATUS_UPDATE_INTERVAL}" -gt 7 ] || {
 fi
 
 # Tailscale's own WireGuard UDP (the underlay) leaves through the local network
-# instead of the Proton tunnel. Proton's NAT changes the mapping per
+# instead of the VPN tunnel. The VPN provider's NAT changes the mapping per
 # destination, which forces every peer onto a DERP relay. Only this fixed UDP
 # source port is routed outside the tunnel; client traffic, DNS, control plane
 # and DERP still use the VPN.
@@ -146,7 +146,7 @@ cleanup() {
     rm -f "$TRAFFIC_FILE" 2>/dev/null || true
     if [ "$VPN_MODE" = "wireguard" ]; then
         echo "A desligar interface WireGuard..."
-        wg-quick down "$WG_RUNNING_CONF" 2>/dev/null || wg-quick down protonvpn 2>/dev/null || true
+        wg-quick down "$WG_RUNNING_CONF" 2>/dev/null || wg-quick down wgvpn 2>/dev/null || true
     elif [ "$VPN_MODE" = "openvpn" ]; then
         echo "A parar o OpenVPN..."
         if [ -n "$OPENVPN_PID" ]; then
@@ -179,12 +179,16 @@ read_secret_file() {
 if [ -n "${TS_AUTHKEY_FILE:-}" ]; then
     TS_AUTHKEY="$(read_secret_file "$TS_AUTHKEY_FILE")"
 fi
-if [ -n "${PROTONVPN_USER_FILE:-}" ]; then
-    PROTONVPN_USER="$(read_secret_file "$PROTONVPN_USER_FILE")"
+# VPN_USER/VPN_PASSWORD replace PROTONVPN_USER/PROTONVPN_PASSWORD. The old
+# names keep working so existing .env files do not need changes.
+if [ -n "${VPN_USER_FILE:-${PROTONVPN_USER_FILE:-}}" ]; then
+    VPN_USER="$(read_secret_file "${VPN_USER_FILE:-${PROTONVPN_USER_FILE:-}}")"
 fi
-if [ -n "${PROTONVPN_PASSWORD_FILE:-}" ]; then
-    PROTONVPN_PASSWORD="$(read_secret_file "$PROTONVPN_PASSWORD_FILE")"
+if [ -n "${VPN_PASSWORD_FILE:-${PROTONVPN_PASSWORD_FILE:-}}" ]; then
+    VPN_PASSWORD="$(read_secret_file "${VPN_PASSWORD_FILE:-${PROTONVPN_PASSWORD_FILE:-}}")"
 fi
+VPN_USER="${VPN_USER:-${PROTONVPN_USER:-}}"
+VPN_PASSWORD="${VPN_PASSWORD:-${PROTONVPN_PASSWORD:-}}"
 
 write_status() {
     local connected="$1"
@@ -296,8 +300,12 @@ rm -f "$TRAFFIC_FILE"
 write_status "false"
 
 # 1. Definir e Validar o Modo de VPN
-WG_CONF="/etc/wireguard/protonvpn.conf"
-OVPN_CONF="/etc/openvpn/protonvpn.ovpn"
+# shellcheck source=lib/vpn-files.sh
+. /usr/local/lib/vpn-files.sh
+# Any WireGuard .conf or OpenVPN .ovpn works. vpn.conf/vpn.ovpn win, then the
+# legacy protonvpn.* names, then the first matching file.
+WG_CONF="$(find_vpn_file /etc/wireguard conf vpn.conf protonvpn.conf)"
+OVPN_CONF="$(find_vpn_file /etc/openvpn ovpn vpn.ovpn protonvpn.ovpn)"
 OVPN_CREDS="/tmp/vpn-credentials.txt"
 VPN_MODE=""
 
@@ -314,7 +322,7 @@ if [ -z "$VPN_TYPE" ] || [ "$VPN_TYPE" = "auto" ]; then
         VPN_MODE="openvpn"
     else
         echo "Erro: Não foi encontrado nenhum ficheiro de configuração VPN!"
-        echo "Coloque 'protonvpn.conf' em /etc/wireguard/ ou 'protonvpn.ovpn' em /etc/openvpn/."
+        echo "Coloque um ficheiro .conf (WireGuard) em /etc/wireguard/ ou um .ovpn (OpenVPN) em /etc/openvpn/."
         exit 1
     fi
 elif [ "$VPN_TYPE" = "wireguard" ]; then
@@ -331,12 +339,12 @@ echo "Modo de VPN selecionado: $VPN_MODE"
 # Validar ficheiros para o modo selecionado
 if [ "$VPN_MODE" = "wireguard" ]; then
     if [ ! -f "$WG_CONF" ]; then
-        echo "Erro: O ficheiro de configuração WireGuard não existe em: $WG_CONF"
+        echo "Erro: Não existe nenhum ficheiro .conf WireGuard em /etc/wireguard/"
         exit 1
     fi
 elif [ "$VPN_MODE" = "openvpn" ]; then
     if [ ! -f "$OVPN_CONF" ]; then
-        echo "Erro: O ficheiro de configuração OpenVPN não existe em: $OVPN_CONF"
+        echo "Erro: Não existe nenhum ficheiro .ovpn OpenVPN em /etc/openvpn/"
         exit 1
     fi
     
@@ -346,14 +354,14 @@ elif [ "$VPN_MODE" = "openvpn" ]; then
         cp /etc/openvpn/credentials.txt "$OVPN_CREDS"
         chmod 600 "$OVPN_CREDS"
     elif [ ! -f "$OVPN_CREDS" ]; then
-        if [ -n "$PROTONVPN_USER" ] && [ -n "$PROTONVPN_PASSWORD" ]; then
+        if [ -n "$VPN_USER" ] && [ -n "$VPN_PASSWORD" ]; then
             echo "A criar o ficheiro de credenciais OpenVPN..."
-            echo "$PROTONVPN_USER" > "$OVPN_CREDS"
-            echo "$PROTONVPN_PASSWORD" >> "$OVPN_CREDS"
+            echo "$VPN_USER" > "$OVPN_CREDS"
+            echo "$VPN_PASSWORD" >> "$OVPN_CREDS"
             chmod 600 "$OVPN_CREDS"
         else
             echo "Erro: Configuração OpenVPN encontrada, mas falta o ficheiro de credenciais"
-            echo "ou as variáveis PROTONVPN_USER e PROTONVPN_PASSWORD no ficheiro .env."
+            echo "ou as variáveis VPN_USER e VPN_PASSWORD no ficheiro .env."
             exit 1
         fi
     fi
@@ -391,11 +399,11 @@ if [ ! -S /var/run/tailscale/tailscaled.sock ]; then
 fi
 echo "Tailscale daemon está ativo!"
 
-# 3. Estabelecer a Conexão VPN com o Proton VPN
+# 3. Estabelecer a Conexão VPN
 VPN_INTERFACE=""
 
 if [ "$VPN_MODE" = "wireguard" ]; then
-    echo "A ligar ao Proton VPN via WireGuard..."
+    echo "A ligar à VPN via WireGuard..."
     
     # Prevenir conflitos do resolvconf com Docker bind-mounts em /etc/resolv.conf
     # Cria uma cópia funcional do ficheiro sem a diretiva DNS do wg-quick
@@ -437,16 +445,16 @@ if [ "$VPN_MODE" = "wireguard" ]; then
             echo "Erro: não foi possível determinar a rota original para o endpoint WireGuard."
             exit 1
         fi
-        sed '/^\[Interface\]$/a Table = off' "$WG_RUNNING_CONF" > /tmp/protonvpn.tmp.conf
-        mv -f /tmp/protonvpn.tmp.conf /tmp/protonvpn.conf
-        WG_RUNNING_CONF="/tmp/protonvpn.conf"
+        sed '/^\[Interface\]$/a Table = off' "$WG_RUNNING_CONF" > /tmp/wgvpn.tmp.conf
+        mv -f /tmp/wgvpn.tmp.conf /tmp/wgvpn.conf
+        WG_RUNNING_CONF="/tmp/wgvpn.conf"
         WG_MANUAL_ROUTING="1"
         echo "Aviso: a usar routing WireGuard manual (ambiente Docker-in-LXC)."
     fi
 
     # Iniciar WireGuard
     wg-quick up "$WG_RUNNING_CONF"
-    VPN_INTERFACE="protonvpn"
+    VPN_INTERFACE="wgvpn"
 
     if [ "$WG_MANUAL_ROUTING" = "1" ]; then
         ip route replace "${WG_ENDPOINT_IP}/32" via "$WG_DEFAULT_GATEWAY" dev "$WG_DEFAULT_DEVICE"
@@ -463,7 +471,7 @@ if [ "$VPN_MODE" = "wireguard" ]; then
     fi
 
 elif [ "$VPN_MODE" = "openvpn" ]; then
-    echo "A ligar ao Proton VPN via OpenVPN..."
+    echo "A ligar à VPN via OpenVPN..."
     
     # Garantir que o dispositivo de túnel TUN/TAP existe no container
     mkdir -p /dev/net
@@ -474,7 +482,7 @@ elif [ "$VPN_MODE" = "openvpn" ]; then
     # Iniciar OpenVPN em segundo plano
     openvpn --config "$OVPN_CONF" --auth-user-pass "$OVPN_CREDS" --dev tun0 --auth-nocache &
     OPENVPN_PID=$!
-    unset PROTONVPN_PASSWORD
+    unset VPN_PASSWORD PROTONVPN_PASSWORD
     VPN_INTERFACE="tun0"
     
     # Aguardar até que a interface tun0 esteja criada e tenha um IP
@@ -535,9 +543,9 @@ echo "A aplicar regras de iptables para o encaminhamento..."
 iptables -F FORWARD || true
 iptables -P FORWARD DROP
 
-# Permitir tráfego vindo do Tailscale com destino ao Proton VPN
+# Permitir tráfego vindo do Tailscale com destino à VPN
 iptables -A FORWARD -i tailscale0 -o "$VPN_INTERFACE" -j ACCEPT
-# Permitir tráfego de resposta voltando do Proton VPN para o Tailscale
+# Permitir tráfego de resposta voltando da VPN para o Tailscale
 iptables -A FORWARD -i "$VPN_INTERFACE" -o tailscale0 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # Aplicar NAT/Masquerade na saída da VPN para mascarar o IP das máquinas da Tailnet
@@ -603,7 +611,7 @@ fi
 unset TS_AUTHKEY
 
 echo "=========================================================="
-echo "  A Bridge Proton VPN -> Tailscale Exit Node está ATIVA! "
+echo "  A Tailscale VPN Bridge (Exit Node) está ATIVA! "
 echo "=========================================================="
 echo "IMPORTANTE: Lembre-se de ir ao painel do Tailscale (Tailscale Admin Console)"
 echo "e aprovar este dispositivo como um Exit Node!"

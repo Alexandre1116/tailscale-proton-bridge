@@ -1,14 +1,14 @@
-# Proton VPN to Tailscale Bridge Exit Node
+# Tailscale VPN Bridge
 
 [English](README.md) | **Português**
 
 [![Docker Build](https://img.shields.io/badge/docker-ready-blue.svg?logo=docker)](https://www.docker.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Tailscale](https://img.shields.io/badge/Tailscale-Exit_Node-informational?logo=tailscale)](https://tailscale.com)
-[![Proton VPN](https://img.shields.io/badge/Proton_VPN-WireGuard_%2F_OpenVPN-purple?logo=protonvpn)](https://protonvpn.com)
+[![VPN](https://img.shields.io/badge/VPN-WireGuard_%2F_OpenVPN-informational)](#)
 [![Multi-Arch](https://img.shields.io/badge/arch-amd64%20%7C%20arm64-brightgreen)](#)
 
-Release atual: [`v0.2.2`](https://github.com/Alexandre1116/tailscale-proton-bridge/releases/tag/v0.2.2)
+Release atual: [`v0.3.0`](https://github.com/Alexandre1116/tailscale-proton-bridge/releases/tag/v0.3.0)
 
 Este projeto permite criar um container Docker que funciona como uma ponte (bridge) entre o **Proton VPN** (incluindo o plano **Free/Gratuito**) e a sua rede privada **Tailscale (Tailnet)**, atuando como um **Exit Node** (Nó de Saída). 
 
@@ -79,15 +79,15 @@ Pode optar por uma das duas vias (a Proton VPN suporta ambas no plano gratuito):
 3. Defina um nome para a configuração, selecione a plataforma (**Linux**), ative o **VPN Accelerator** e selecione um servidor gratuito (Free server).
 4. Clique em **Create** e depois faça o **Download** do ficheiro `.conf`.
 5. Renomeie o ficheiro descarregado para `protonvpn.conf` e coloque-o na pasta:
-   `./vpn/wireguard/protonvpn.conf`
+   `./vpn/wireguard/vpn.conf`
 
 #### Opção B: OpenVPN (Alternativa)
 1. No painel [account.protonvpn.com](https://account.protonvpn.com), no menu **Downloads**, selecione **OpenVPN configuration files**.
 2. Escolha a plataforma (**Linux**), o protocolo (**UDP** recomendado) e descarregue um perfil de servidor gratuito.
 3. Renomeie o ficheiro para `protonvpn.ovpn` e coloque-o na pasta:
-   `./vpn/openvpn/protonvpn.ovpn`
+   `./vpn/openvpn/vpn.ovpn`
 4. Na mesma página da conta Proton, procure por **OpenVPN / IKEv2 username and password** e copie o utilizador e a palavra-passe fornecidos (são diferentes dos seus dados de login normais).
-   * Pode colocar estes valores no ficheiro `.env` (variáveis `PROTONVPN_USER` e `PROTONVPN_PASSWORD`), **OU**
+   * Pode colocar estes valores no ficheiro `.env` (variáveis `VPN_USER` e `VPN_PASSWORD`), **OU**
    * Criar um ficheiro de texto chamado `credentials.txt` contendo o utilizador na primeira linha e a palavra-passe na segunda linha, guardando-o na pasta `./vpn/openvpn/credentials.txt`.
 
 ---
@@ -101,8 +101,8 @@ Pode optar por uma das duas vias (a Proton VPN suporta ambas no plano gratuito):
 2. Abra o `.env` e preencha as variáveis:
    * **`TS_AUTHKEY`**: Obtenha na consola do Tailscale em **Settings -> Keys -> Generate Auth Key**. Para uma bridge de longa duração, use uma chave reutilizável e pré-autorizada. Se deixar em branco, autentique através do link apresentado nos logs e na Web UI.
    * **`VPN_TYPE`**: Defina como `wireguard` ou `openvpn` (ou deixe `auto` para deteção automática do ficheiro presente).
-   * **`TS_HOSTNAME`**: O nome que deseja dar a este Exit Node na sua consola Tailscale (ex: `protonvpn-bridge`).
-   * (Apenas para OpenVPN se não usar `credentials.txt`): Insira o `PROTONVPN_USER` e `PROTONVPN_PASSWORD`.
+   * **`TS_HOSTNAME`**: O nome que deseja dar a este Exit Node na sua consola Tailscale (ex: `tailscale-vpn-bridge`).
+   * (Apenas para OpenVPN se não usar `credentials.txt`): Insira o `VPN_USER` e `VPN_PASSWORD`.
    * **`WEBUI_USERNAME`** e **`WEBUI_PASSWORD`**: Credenciais obrigatórias da Web UI. A Web UI não inicia com a password vazia.
 
 ---
@@ -127,7 +127,7 @@ docker compose logs -f
 Por questões de segurança, novos nós que anunciam capacidade de Exit Node precisam ser aprovados manualmente na sua conta Tailscale:
 
 1. Aceda à consola de administração da Tailscale ([login.tailscale.com](https://login.tailscale.com)).
-2. Vá a **Machines** e procure pelo seu nó (ex: `protonvpn-bridge`).
+2. Vá a **Machines** e procure pelo seu nó (ex: `tailscale-vpn-bridge`).
 3. Clique nos **três pontos (...)** à direita da máquina e selecione **Edit route settings**.
 4. Ative a opção **Use as exit node** e salve.
 
@@ -176,7 +176,7 @@ O dashboard também mostra o número de dispositivos com sessões encaminhadas a
 O updater é um serviço separado. Apenas ele tem acesso ao Docker socket; a Web UI comunica através de `./updater/state`. Em Linux/Synology, defina no `.env` o caminho absoluto do projeto no anfitrião:
 
 ```dotenv
-APP_VERSION=v0.2.2
+APP_VERSION=v0.3.0
 GITHUB_REPOSITORY=Alexandre1116/tailscale-proton-bridge
 AUTO_UPDATE_ENABLED=0
 AUTO_UPDATE_HOUR=03:00
@@ -212,7 +212,7 @@ Por defeito (`TS_DIRECT_UNDERLAY=1`), apenas a porta UDP WireGuard do próprio t
 1. Abra a aplicação do **Tailscale** no seu dispositivo (Telemóvel, Computador, etc.).
 2. Ligue-se à sua Tailnet.
 3. Procure pela opção **Exit Node** na interface.
-4. Selecione o nó `protonvpn-bridge`.
+4. Selecione o nó `tailscale-vpn-bridge`.
 5. Aceda a [https://ipinfo.io](https://ipinfo.io) ou [https://dnsleaktest.com](https://dnsleaktest.com) e confirme que o seu IP público e DNS pertencem à Proton VPN!
 
 ---
@@ -263,8 +263,8 @@ estas variáveis em vez de guardar os valores no `.env`:
 
 ```dotenv
 TS_AUTHKEY_FILE=/run/secrets/ts_authkey
-PROTONVPN_USER_FILE=/run/secrets/protonvpn_user
-PROTONVPN_PASSWORD_FILE=/run/secrets/protonvpn_password
+VPN_USER_FILE=/run/secrets/vpn_user
+VPN_PASSWORD_FILE=/run/secrets/vpn_password
 WEBUI_PASSWORD_FILE=/run/secrets/webui_password
 ```
 

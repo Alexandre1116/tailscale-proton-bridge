@@ -41,7 +41,7 @@ tailscale status >/dev/null 2>&1
 grep -q '\"connected\": true' /var/run/bridge-status/status.json
 
 interface=""
-for candidate in protonvpn tun0; do
+for candidate in wgvpn protonvpn tun0; do
     if ip link show "$candidate" >/dev/null 2>&1; then
         interface="$candidate"
         break

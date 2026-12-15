@@ -8,11 +8,11 @@ import pytest
 
 
 CLIENT = os.environ.get("TS_CLIENT_CONTAINER")
-BRIDGE = os.environ.get("TS_BRIDGE_CONTAINER", "protonvpn-tailscale-bridge")
+BRIDGE = os.environ.get("TS_BRIDGE_CONTAINER", "tailscale-vpn-bridge")
 EXIT_NODE = os.environ.get("TS_EXIT_NODE")
 PUBLIC_IP_URL = os.environ.get("PUBLIC_IP_URL", "https://api.ipify.org")
 BRIDGE_TAILSCALE_SOCKET = os.environ.get("TS_BRIDGE_TAILSCALE_SOCKET", "")
-BRIDGE_VPN_INTERFACE = os.environ.get("TS_BRIDGE_VPN_INTERFACE", "protonvpn")
+BRIDGE_VPN_INTERFACE = os.environ.get("TS_BRIDGE_VPN_INTERFACE", "wgvpn")
 
 pytestmark = pytest.mark.integration
 
@@ -67,7 +67,7 @@ def select_exit_node():
     pytest.fail("Tailscale client did not use the bridge public IP")
 
 
-def test_client_uses_proton_exit_node():
+def test_client_uses_vpn_exit_node():
     select_exit_node()
     assert public_ip(CLIENT) == public_ip(BRIDGE)
 

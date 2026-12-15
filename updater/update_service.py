@@ -25,6 +25,9 @@ POLL_INTERVAL = max(int(os.environ.get("UPDATE_POLL_INTERVAL", "30")), 5)
 # The Web UI runs unprivileged; it must read state.json and write request.json.
 STATE_UID = int(os.environ.get("UPDATE_STATE_UID", "100"))
 STATE_GID = int(os.environ.get("UPDATE_STATE_GID", "101"))
+# The name predates the rename to Tailscale VPN Bridge. Keep it: an update is
+# started by the OLD updater and collected by the NEW one, and they must agree
+# on the helper container's name or the result of the update is never recorded.
 UPDATE_HELPER = os.environ.get("UPDATE_HELPER_NAME", "protonvpn-tailscale-update-helper")
 TAG_RE = re.compile(r"^v?[0-9]+(?:\.[0-9]+){2}(?:[-.][0-9A-Za-z.-]+)?$")
 VERSION_RE = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$")
@@ -67,7 +70,7 @@ def fetch_latest_release():
         f"https://api.github.com/repos/{REPOSITORY}/releases/latest",
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": "tailscale-proton-bridge-updater",
+            "User-Agent": "tailscale-vpn-bridge-updater",
         },
     )
     try:
@@ -89,7 +92,7 @@ def fetch_latest_release():
 def default_state():
     env = read_dotenv()
     return {
-        "current_version": env.get("APP_VERSION", os.environ.get("APP_VERSION", "v0.2.2")),
+        "current_version": env.get("APP_VERSION", os.environ.get("APP_VERSION", "v0.3.0")),
         "latest_version": None,
         "latest_name": None,
         "release_url": None,

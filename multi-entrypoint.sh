@@ -276,7 +276,7 @@ activate_profile() {
     PROFILE_AUTH_URLS[$i]=""
 
     # Give the container's own probe a route through this profile's table.
-    # Proton repeats the same tunnel address (10.2.0.2) for every profile, so
+    # Some providers repeat the same tunnel address (Proton: 10.2.0.2) for every profile, so
     # a source-address rule cannot tell profiles apart. The probe binds its
     # source address AND the device (curl IP%iface), and an oif-keyed rule
     # matches exactly the flows pinned to that interface.
@@ -401,15 +401,19 @@ for ((i = 0; i < PROFILE_COUNT; i++)); do
         if [ -f "$directory/credentials.txt" ]; then
             cp "$directory/credentials.txt" "$credentials"
         else
-            proton_user=$(read_secret "$directory/protonvpn_user")
-            proton_password=$(read_secret "$directory/protonvpn_password")
-            if [ -z "$proton_user" ] || [ -z "$proton_password" ]; then
+            # vpn_user/vpn_password are the current names; protonvpn_* are the
+            # legacy ones written by older releases.
+            vpn_user=$(read_secret "$directory/vpn_user")
+            [ -n "$vpn_user" ] || vpn_user=$(read_secret "$directory/protonvpn_user")
+            vpn_password=$(read_secret "$directory/vpn_password")
+            [ -n "$vpn_password" ] || vpn_password=$(read_secret "$directory/protonvpn_password")
+            if [ -z "$vpn_user" ] || [ -z "$vpn_password" ]; then
                 PROFILE_STATES[$i]="error"
                 echo "Profile $profile_id: OpenVPN credentials are missing" >&2
                 continue
             fi
-            printf '%s\n' "$proton_user" > "$credentials"
-            printf '%s\n' "$proton_password" >> "$credentials"
+            printf '%s\n' "$vpn_user" > "$credentials"
+            printf '%s\n' "$vpn_password" >> "$credentials"
         fi
         chmod 600 "$credentials"
         sed -E \

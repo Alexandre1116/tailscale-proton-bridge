@@ -1,5 +1,5 @@
-// Tailscale <-> Proton VPN Bridge - Web UI
-// Live status, traffic path, drag-and-drop uploads, and setup wizard controls.
+// Tailscale VPN Bridge - Web UI
+// Tabs, live status, traffic path, uploads, setup wizard and update controls.
 
 (function () {
   "use strict";
@@ -129,6 +129,13 @@
     previousTraffic = { sampleTime: sampleTime, values: current };
   }
 
+  function setPill(kind) {
+    var pill = document.getElementById("status-pill");
+    if (!pill) return;
+    pill.classList.remove("ok", "pending", "off");
+    pill.classList.add(kind);
+  }
+
   function applyStatus(data) {
     var connected = !!data.connected;
     var panel = document.getElementById("schematic-panel");
@@ -138,9 +145,9 @@
     var stateEl = document.getElementById("tb-state");
     var protoEl = document.getElementById("tb-proto");
     if (stateEl) {
-      stateEl.textContent = connected ? "CONNECTED" : (data.auth_url ? "PENDING" : "DISCONNECTED");
-      stateEl.className = connected ? "state-ok" : (data.auth_url ? "state-pending" : "state-off");
+      stateEl.textContent = connected ? "Connected" : (data.auth_url ? "Needs approval" : "Disconnected");
     }
+    setPill(connected ? "ok" : (data.auth_url ? "pending" : "off"));
     if (protoEl) protoEl.textContent = (data.vpn_mode || "-").toUpperCase();
 
     var connectionLabel = connected ? "Connected" : (data.auth_url ? "Waiting" : "Disconnected");
@@ -170,9 +177,9 @@
     if (strip && link) {
       if (!connected && data.auth_url) {
         link.href = data.auth_url;
-        strip.classList.add("show");
+        strip.hidden = false;
       } else {
-        strip.classList.remove("show");
+        strip.hidden = true;
       }
     }
     if (panel) updateTraffic(data, panel);
@@ -217,7 +224,7 @@
       .catch(function () {
         el.classList.remove("connected", "flow-ingress", "flow-egress", "flow-return");
         previousTraffic = null;
-        setText("tb-state", "UNAVAILABLE");
+        setText("tb-state", "Unavailable");
         setText("traffic-live-label", "Unavailable");
         setText("node-ip", "not connected");
         setText("node-ip-mobile", "not connected");
@@ -226,11 +233,10 @@
         setText("connection-announcement", "Connection status: unavailable");
         lastAnnouncedConnection = "Unavailable";
         resetTraffic();
-        var stateEl = document.getElementById("tb-state");
-        if (stateEl) stateEl.className = "state-off";
+        setPill("off");
         el.classList.add("stale");
         var strip = document.getElementById("action-strip");
-        if (strip) strip.classList.remove("show");
+        if (strip) strip.hidden = true;
       })
       .then(function () {
         clearTimeout(timeoutId);
@@ -245,6 +251,21 @@
     var interval = Number(panel.dataset.pollInterval);
     if (!Number.isSafeInteger(interval) || interval < 1 || interval > 2147483) interval = 2;
     setInterval(refreshStatus, interval * 1000);
+  }
+
+  function initTabs() {
+    var panels = document.querySelectorAll("[data-panel]");
+    var links = document.querySelectorAll("#main-tabs a[data-tab]");
+    if (!panels.length || !links.length) return;
+    var names = Array.prototype.map.call(panels, function (p) { return p.dataset.panel; });
+    function show(name) {
+      if (names.indexOf(name) === -1) name = names[0];
+      panels.forEach(function (p) { p.hidden = p.dataset.panel !== name; });
+      links.forEach(function (a) { a.classList.toggle("active", a.dataset.tab === name); });
+    }
+    function fromHash() { show((window.location.hash || "").replace("#", "")); }
+    window.addEventListener("hashchange", fromHash);
+    fromHash();
   }
 
   function initVpnTypeToggle() {
@@ -380,6 +401,10 @@
     var banner = document.getElementById("update-banner");
     var source = panel || banner;
     if (!source || !source.dataset.updateUrl) return;
+    // The banner lives in the shared layout and is rendered before the page
+    // builds its CSRF token on some pages, so take the token from whichever
+    // element has one.
+    var csrf = (panel && panel.dataset.csrfToken) || (banner && banner.dataset.csrfToken) || "";
 
     var requestInFlight = false;
     var currentTag = null;
@@ -394,7 +419,7 @@
       // Never offer an install without a known release tag (stale or unreadable state).
       var available = !!data.update_available && !!data.latest_version && data.status !== "error";
       var busy = data.status === "checking" || data.status === "installing" || data.status === "queued";
-      var status = data.status === "update_available" ? "Update available" :
+      var status = available ? "Update available" :
         data.status === "up_to_date" ? "Up to date" :
         data.status === "installing" ? "Installing" :
         data.status === "checking" ? "Checking" :
@@ -407,18 +432,28 @@
       var badge = document.getElementById("update-status-badge");
       if (badge) {
         badge.textContent = status;
-        badge.className = "update-status-badge " + (available ? "available" : (data.status === "error" ? "error" : ""));
+        badge.className = "chip " + (available ? "available" : (data.status === "error" ? "error" : ""));
       }
       var message = document.getElementById("update-message");
-      if (message) message.textContent = data.error || (available ? "A new release is ready to install." : data.status === "up_to_date" ? "No update detected." : "The updater is " + status.toLowerCase() + ".");
+      if (message) {
+        message.textContent = data.error || (available ? "A new release is ready to install." :
+          data.status === "up_to_date" ? "You are on the latest release." :
+          data.status === "installing" ? "Installing. The page reconnects when the new containers are up." :
+          "The updater is " + status.toLowerCase() + ".");
+      }
+      // The install button exists only while a newer release exists.
       var install = document.getElementById("install-update");
       if (install) {
-        install.disabled = !available || busy;
-        install.textContent = busy && data.status === "installing" ? "Installing..." : "Install available update";
+        install.hidden = !available && !busy;
+        install.disabled = busy;
+        install.textContent = data.status === "installing" ? "Installing..." : "Install available update";
       }
+      var banner = document.getElementById("update-banner");
       var bannerInstall = document.getElementById("update-banner-install");
       if (banner) banner.hidden = !available;
       if (bannerInstall) bannerInstall.disabled = busy;
+      var dot = document.getElementById("tab-update-dot");
+      if (dot) dot.hidden = !available;
       var notes = document.getElementById("release-notes");
       if (notes) {
         notes.hidden = !data.release_url;
@@ -432,7 +467,7 @@
         .then(render)
         .catch(function () {
           var badge = document.getElementById("update-status-badge");
-          if (badge) { badge.textContent = "Unavailable"; badge.className = "update-status-badge error"; }
+          if (badge) { badge.textContent = "Unavailable"; badge.className = "chip error"; }
         });
     }
 
@@ -440,7 +475,7 @@
       if (requestInFlight) return;
       requestInFlight = true;
       var body = new URLSearchParams();
-      body.set("csrf_token", source.dataset.csrfToken || "");
+      body.set("csrf_token", csrf);
       if (extra) Object.keys(extra).forEach(function (key) { body.set(key, extra[key]); });
       fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() })
         .then(function (res) {
@@ -475,10 +510,11 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-  initStatusPolling();
-  initVpnTypeToggle();
-  initDropzones();
-  initConfirmations();
+    initTabs();
+    initStatusPolling();
+    initVpnTypeToggle();
+    initDropzones();
+    initConfirmations();
     initMethodCards();
     initWizard();
     initUpdater();

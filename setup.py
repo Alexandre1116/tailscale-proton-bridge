@@ -16,10 +16,10 @@ RESET = "\033[0m"
 def print_banner():
     banner = f"""
 {BLUE}{BOLD}===================================================================
-     Tailscale - Proton VPN Bridge Exit Node Setup CLI
+     Tailscale VPN Bridge - Exit Node Setup CLI
 ==================================================================={RESET}
 Este script irá guiá-lo na configuração da ponte para que o seu
-tráfego Tailscale seja encaminhado de forma segura pelo Proton VPN.
+tráfego Tailscale seja encaminhado de forma segura pela sua VPN (qualquer fornecedor com WireGuard ou OpenVPN).
 """
     print(banner)
 
@@ -74,26 +74,23 @@ def main():
     print(f"{GREEN}Protocolo escolhido: {vpn_type.upper()}{RESET}\n")
 
     # 2. Configurações da VPN
-    proton_user = ""
-    proton_pass = ""
-    config_file_name = "protonvpn.conf" if vpn_type == "wireguard" else "protonvpn.ovpn"
+    vpn_user = ""
+    vpn_pass = ""
+    config_file_name = "vpn.conf" if vpn_type == "wireguard" else "vpn.ovpn"
     config_dir = os.path.join("vpn", "wireguard" if vpn_type == "wireguard" else "openvpn")
     config_path = os.path.join(config_dir, config_file_name)
 
-    print(f"{BOLD}Passo 2: Configurar o Proton VPN{RESET}")
+    print(f"{BOLD}Passo 2: Configurar a VPN{RESET}")
     if vpn_type == "wireguard":
-        print(f"1. Aceda a: {BLUE}https://account.proton.me{RESET} -> Downloads")
-        print("2. Selecione 'WireGuard configuration'.")
-        print("3. Crie uma configuração para Linux, ative 'VPN Accelerator', escolha um servidor e faça download.")
-        print(f"4. Coloque o ficheiro descarregado na pasta: {BOLD}{config_path}{RESET}")
+        print("1. No site do seu fornecedor de VPN, descarregue uma configuração WireGuard (.conf).")
+        print(f"2. Coloque o ficheiro descarregado em: {BOLD}{config_path}{RESET}")
     else:
-        print(f"1. Aceda a: {BLUE}https://account.proton.me{RESET} -> Downloads")
-        print("2. Selecione 'OpenVPN configuration files' e faça download de um servidor Free (UDP recomendado).")
-        print(f"3. Coloque o ficheiro descarregado na pasta: {BOLD}{config_path}{RESET}")
-        print("\nPara o OpenVPN, precisará das credenciais especiais (diferentes do seu login normal).")
-        print("Obtenha-as na mesma página sob 'OpenVPN / IKEv2 username and password'.")
-        proton_user = input(f"{BLUE}Introduza o utilizador OpenVPN do Proton: {RESET}").strip()
-        proton_pass = input(f"{BLUE}Introduza a palavra-passe OpenVPN do Proton: {RESET}").strip()
+        print("1. No site do seu fornecedor de VPN, descarregue uma configuração OpenVPN (.ovpn).")
+        print(f"2. Coloque o ficheiro descarregado em: {BOLD}{config_path}{RESET}")
+        print("\nSe o ficheiro não trouxer credenciais, indique o utilizador e a palavra-passe OpenVPN")
+        print("do fornecedor (muitas vezes diferentes do login normal da conta).")
+        vpn_user = input(f"{BLUE}Utilizador OpenVPN (opcional): {RESET}").strip()
+        vpn_pass = input(f"{BLUE}Palavra-passe OpenVPN (opcional): {RESET}").strip()
 
     input(f"\n{YELLOW}Pressione ENTER depois de colocar o ficheiro de configuração na pasta para continuar...{RESET}")
 
@@ -103,7 +100,7 @@ def main():
         create_empty = input(f"{BLUE}Deseja criar um ficheiro vazio temporário para avançar o setup? (s/N): {RESET}").strip().lower()
         if create_empty == "s":
             with open(config_path, "w") as f:
-                f.write("# Substitua este conteúdo pelo ficheiro real da Proton VPN")
+                f.write("# Substitua este conteúdo pelo ficheiro real do seu fornecedor de VPN")
             print(f"{GREEN}Ficheiro vazio temporário criado em: {config_path}{RESET}")
         else:
             print(f"{RED}Por favor, coloque o ficheiro real na pasta antes de iniciar o container.{RESET}")
@@ -118,9 +115,9 @@ def main():
     print(f"Obtenha a chave em: {BLUE}https://login.tailscale.com/admin/settings/keys{RESET}")
     ts_key = input(f"{BLUE}Introduza a sua Tailscale Auth Key (opcional): {RESET}").strip()
     
-    ts_hostname = input(f"{BLUE}Introduza o nome do dispositivo na Tailnet [protonvpn-bridge]: {RESET}").strip()
+    ts_hostname = input(f"{BLUE}Introduza o nome do dispositivo na Tailnet [tailscale-vpn-bridge]: {RESET}").strip()
     if ts_hostname == "":
-        ts_hostname = "protonvpn-bridge"
+        ts_hostname = "tailscale-vpn-bridge"
 
     print(f"{GREEN}Configurações do Tailscale registadas.{RESET}\n")
 
@@ -160,12 +157,12 @@ def main():
     ts_authkey_file = ""
     if write_secret("ts_authkey", ts_key):
         ts_authkey_file = "/run/secrets/ts_authkey"
-    proton_user_file = ""
-    proton_password_file = ""
-    if write_secret("protonvpn_user", proton_user):
-        proton_user_file = "/run/secrets/protonvpn_user"
-    if write_secret("protonvpn_password", proton_pass):
-        proton_password_file = "/run/secrets/protonvpn_password"
+    vpn_user_file = ""
+    vpn_password_file = ""
+    if write_secret("vpn_user", vpn_user):
+        vpn_user_file = "/run/secrets/vpn_user"
+    if write_secret("vpn_password", vpn_pass):
+        vpn_password_file = "/run/secrets/vpn_password"
     write_secret("webui_password", webui_password)
 
     env_content = f"""# Configurações geradas via Setup CLI
@@ -173,10 +170,10 @@ VPN_TYPE={vpn_type}
 TS_AUTHKEY=
 TS_AUTHKEY_FILE={ts_authkey_file}
 TS_HOSTNAME={ts_hostname}
-PROTONVPN_USER=
-PROTONVPN_PASSWORD=
-PROTONVPN_USER_FILE={proton_user_file}
-PROTONVPN_PASSWORD_FILE={proton_password_file}
+VPN_USER=
+VPN_PASSWORD=
+VPN_USER_FILE={vpn_user_file}
+VPN_PASSWORD_FILE={vpn_password_file}
 TS_EXTRA_ARGS=
 WEBUI_PORT=8080
 WEBUI_USERNAME={webui_username}
