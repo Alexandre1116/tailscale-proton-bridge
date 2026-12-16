@@ -210,13 +210,13 @@ STATUS_UPDATE_INTERVAL=2
     
     run_now = input(f"\n{BLUE}Deseja construir e iniciar o container Docker agora? (s/N): {RESET}").strip().lower()
     if run_now == "s":
-        print(f"\n{BLUE}A executar 'docker compose up -d --build'...{RESET}")
+        print(f"\n{BLUE}A executar 'docker compose up -d'...{RESET}")
         try:
             # Tentar usar 'docker compose' e falhar para 'docker-compose' se necessário
-            result = subprocess.run(["docker", "compose", "up", "-d", "--build"], check=False)
+            result = subprocess.run(["docker", "compose", "up", "-d"], check=False)
             if result.returncode != 0:
                 print(f"{YELLOW}A tentar comando legado 'docker-compose'...{RESET}")
-                subprocess.run(["docker-compose", "up", "-d", "--build"], check=True)
+                subprocess.run(["docker-compose", "up", "-d"], check=True)
             
             print(f"\n{GREEN}==================================================================={RESET}")
             print(f"{GREEN}{BOLD}O container foi iniciado com sucesso.{RESET}")
@@ -225,10 +225,10 @@ STATUS_UPDATE_INTERVAL=2
             print(f"{GREEN}==================================================================={RESET}")
         except Exception as e:
             print(f"{RED}Erro ao tentar correr o Docker Compose: {e}{RESET}")
-            print(f"Pode iniciar manualmente com: {BOLD}docker compose up -d --build{RESET}")
+            print(f"Pode iniciar manualmente com: {BOLD}docker compose up -d{RESET}")
     else:
         print(f"\nConfiguração concluída! Para iniciar o container mais tarde, execute:")
-        print(f"{BOLD}docker compose up -d --build{RESET}")
+        print(f"{BOLD}docker compose up -d{RESET}")
 
 if __name__ == "__main__":
     main()
