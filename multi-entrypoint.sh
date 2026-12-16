@@ -322,6 +322,17 @@ JSON
             fi
         fi
         day_rx=$((day_rx + step_rx)); day_tx=$((day_tx + step_tx))
+        # A tailnet that just left the slots file (removed, or its node
+        # stopped) must not take its unsaved bytes with it.
+        for key in "${!tday_of[@]}"; do
+            case " $tkeys " in
+            *" $key "*) ;;
+            *)
+                flush_usage "${tday_of[$key]}" "${tday_rx[$key]}" "${tday_tx[$key]}" "$TN_STATS_DIR/$key.usage.tsv"
+                unset "tday_of[$key]" "tday_rx[$key]" "tday_tx[$key]"
+                ;;
+            esac
+        done
         for key in $tkeys; do
             if [ "${tday_of[$key]:-}" != "$today" ]; then
                 if [ -n "${tday_of[$key]:-}" ]; then
