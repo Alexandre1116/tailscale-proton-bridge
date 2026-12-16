@@ -94,7 +94,7 @@
 
   <div class="card add-node" id="add-node" hidden>
     <div class="steps-rail" aria-hidden="true">
-      <span class="step-pill active" data-pill="1"><b>1</b> VPN file</span>
+      <span class="step-pill active" data-pill="1"><b>1</b> <span id="pill-1-label">VPN file</span></span>
       <span class="step-pill" data-pill="2"><b>2</b> Sign in to Tailscale</span>
       <span class="step-pill" data-pill="3"><b>3</b> Done</span>
     </div>
@@ -200,13 +200,15 @@
           </div>
           <span class="chip tn-chip">{{ tailnet.status.state or ('Off' if not tailnet.enabled else 'Starting') }}</span>
           <span class="mono small muted tn-ip">{{ tailnet.status.ip or '' }}</span>
-          <a class="btn small primary tn-signin" href="#" target="_blank" rel="noopener" hidden>Sign in</a>
-          <button type="button" class="btn small subtle tn-rename">Rename</button>
-          {% if not tailnet.primary %}<button type="button" class="btn small subtle tn-remove">Remove</button>{% endif %}
-          <label class="switch" title="Switch this tailnet on or off">
-            <input type="checkbox" class="tn-toggle" {% if tailnet.enabled %}checked{% endif %} aria-label="Switch tailnet {{ tailnet.name }} on or off">
-            <span class="slider"></span>
-          </label>
+          <div class="tn-actions">
+            <a class="btn small primary tn-signin" href="#" target="_blank" rel="noopener" hidden>Sign in</a>
+            <button type="button" class="btn small subtle tn-rename">Rename</button>
+            {% if not tailnet.primary %}<button type="button" class="btn small subtle tn-remove">Remove</button>{% endif %}
+            <label class="switch" title="Switch this tailnet on or off">
+              <input type="checkbox" class="tn-toggle" {% if tailnet.enabled %}checked{% endif %} aria-label="Switch tailnet {{ tailnet.name }} on or off">
+              <span class="slider"></span>
+            </label>
+          </div>
           <p class="tn-error small" hidden></p>
         </div>
         {% endfor %}

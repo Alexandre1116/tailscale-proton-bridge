@@ -1127,6 +1127,8 @@
     ["add-error", "signin-error", "add-tn-error"].forEach(function (id) { var el = document.getElementById(id); if (el) el.hidden = true; });
     var options = document.getElementById("signin-options"); if (options) options.hidden = true;
     var wait = document.getElementById("signin-wait"); if (wait) wait.hidden = false;
+    setText("pill-1-label", "VPN file");
+    setText("signin-cancel", "Cancel and remove this node");
     showAddStep(1);
   }
 
@@ -1322,6 +1324,7 @@
       addState.name = nodeName;
       addState.tailnet = null;
       setText("add-tn-node", nodeName);
+      setText("pill-1-label", "Tailnet");
       panel.hidden = false;
       showAddStep("1t");
       var name = document.getElementById("new-tailnet-name"); if (name) name.focus();
