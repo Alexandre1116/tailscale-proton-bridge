@@ -1056,7 +1056,7 @@
   }
 
   // ---- exit nodes: switch on/off and the add flow -------------------------------
-  var addState = { id: null, name: "", poll: null, cancelled: false, tailnet: null };
+  var addState = { id: null, name: "", poll: null, cancelled: false, tailnet: null, created: false };
 
   function addFlowActive() { return !!addState.id; }
 
@@ -1114,7 +1114,7 @@
 
   function resetAddFlow() {
     stopAddPolling();
-    addState = { id: null, name: "", poll: null, cancelled: false, tailnet: null, tailnetName: "" };
+    addState = { id: null, name: "", poll: null, cancelled: false, tailnet: null, tailnetName: "", created: false };
     var panel = document.getElementById("add-node");
     if (panel) panel.hidden = true;
     ["new-node-name", "new-node-user", "new-node-pass", "signin-authkey", "new-tailnet-name", "new-tailnet-key"].forEach(function (id) {
@@ -1271,6 +1271,7 @@
         });
       }).then(function (node) {
         addState.id = node.id;
+        addState.created = true;
         addState.name = node.name;
         setText("signin-node-name", node.name);
         setText("signin-wait-text", "Connecting to the VPN\u2026");
@@ -1283,14 +1284,15 @@
 
     document.querySelectorAll("[data-add-cancel]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        var id = addState.id, tailnet = addState.tailnet;
+        var id = addState.id, tailnet = addState.tailnet, created = addState.created;
         resetAddFlow();
         if (id && tailnet) {
           // Only the tailnet that was being added goes; the node keeps running.
           fetch("/api/nodes/" + encodeURIComponent(id) + "/tailnets/" + encodeURIComponent(tailnet), {
             method: "DELETE", credentials: "same-origin", headers: { "X-CSRF-Token": csrfToken() }
           }).then(function () { window.location.reload(); });
-        } else if (id) {
+        } else if (id && created) {
+          // Only a node this wizard just created may be removed by Cancel.
           removeNodeQuietly(id).then(function () { window.location.reload(); });
         }
       });

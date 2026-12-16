@@ -370,3 +370,11 @@ def test_saving_web_ui_settings_leaves_the_original_node_values_alone(ui, tmp_pa
     assert "WEBUI_USERNAME=me" in saved
     assert "VPN_TYPE=wireguard" in saved and "VPN_USER=keep" in saved
     assert "TS_EXTRA_ARGS=--x" in saved and "TS_HOSTNAME=old-node" in saved
+
+
+def test_cancel_never_removes_an_exit_node_the_wizard_did_not_create():
+    js = open("webui/static/app.js", encoding="utf-8").read()
+    # Cancel on "Add another tailnet" has a node id but no tailnet yet.
+    assert "created: false" in js and "addState.created = true;" in js
+    assert "else if (id && created)" in js
+    assert "else if (id) {" not in js.split("data-add-cancel")[1].split("signin-authkey-send")[0]
