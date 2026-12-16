@@ -59,6 +59,11 @@ probe_max_time=$((probe_budget / probe_url_count))
 [ "$probe_max_time" -ge 2 ] || probe_max_time=2
 STATUS_UPDATE_INTERVAL="${STATUS_UPDATE_INTERVAL:-2}"
 TS_PORT="${TS_PORT:-41641}"
+# Every slot gets its own port (TS_PORT + slot); the highest slot must still fit.
+if [ "$((TS_PORT + MAX_SLOTS * MAX_TAILNETS))" -gt 65535 ]; then
+    echo "Error: TS_PORT=$TS_PORT leaves no room for $((MAX_SLOTS * MAX_TAILNETS)) tailnet ports; use $((65535 - MAX_SLOTS * MAX_TAILNETS)) or lower." >&2
+    exit 1
+fi
 # Tailscale's own WireGuard UDP (the underlay) leaves through the local network
 # instead of the VPN tunnel. The provider's NAT changes the mapping per
 # destination, which forces every peer onto a DERP relay. Only each node's fixed
