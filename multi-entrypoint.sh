@@ -373,22 +373,33 @@ node_ip() {
     return 0
 }
 
-# While the VPN is up the node state follows its tailnets.
+# While the VPN is up the node state, sign-in link and error follow its
+# tailnets, so everything that reads the node keeps working as before.
 refresh_node_state() {
-    local i j k derived
+    local i j k derived auth err
     for i in "${!PROFILE_IDS[@]}"; do
         [ "${PROFILE_VPN_UP[$i]:-0}" = 1 ] || continue
-        case "${PROFILE_STATES[$i]}" in degraded|error) continue ;; esac
-        derived=starting
+        [ "${PROFILE_STATES[$i]}" = degraded ] && continue
+        derived=starting; auth=""; err=""
         for ((j = 0; j < MAX_TAILNETS; j++)); do
             tn_slot "$i" "$j"; k=$TN_K
             [ -n "${TN_IDS[$k]+x}" ] || continue
+            [ "${TN_ENABLED[$k]}" = 1 ] || continue
             case "${TN_STATES[$k]}" in
-                connected) derived=connected; break ;;
-                pending) derived=pending ;;
+                connected) derived=connected ;;
+                pending)
+                    [ "$derived" = connected ] || derived=pending
+                    [ -n "$auth" ] || auth="${TN_AUTH_URLS[$k]}"
+                    ;;
+                error)
+                    [ -n "$err" ] || err="${TN_ERRORS[$k]}"
+                    [ "$derived" = starting ] && derived=error
+                    ;;
             esac
         done
         PROFILE_STATES[$i]="$derived"
+        PROFILE_AUTH_URLS[$i]="$auth"
+        PROFILE_ERRORS[$i]="$err"
     done
 }
 

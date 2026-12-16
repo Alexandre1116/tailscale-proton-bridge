@@ -66,8 +66,8 @@ def test_exit_nodes_are_watched_and_started_one_at_a_time():
     supervisor = (PROJECT_ROOT / "multi-entrypoint.sh").read_text(encoding="utf-8")
 
     # A sign-in that is waiting on a person must not block the other nodes.
-    assert 'PROFILE_UP_PIDS[$i]="$up_pid"' in supervisor
-    assert "process_pending_profiles" in supervisor
+    assert 'TN_UP_PIDS[$k]="$up_pid"' in supervisor
+    assert "process_pending_tailnets" in supervisor
     assert 'kill -TERM "$up_pid"' not in supervisor
     # The folder is re-read all the time, so nodes can come and go.
     assert "scan_profiles" in supervisor and "reconcile_profiles" in supervisor
@@ -83,24 +83,24 @@ def test_multi_profile_kill_switch_precedes_exit_node_advertisement():
 
     assert supervisor.index("\niptables -P FORWARD DROP") < main_loop
     assert supervisor.index("ip6tables -P FORWARD DROP") < main_loop
-    assert 'tailscale --socket="${TS_SOCKETS[$i]}" up --authkey=' in supervisor[:main_loop]
+    assert 'tailscale --socket="${TN_SOCKS[$k]}" up --authkey=' in supervisor[:main_loop]
 
 
 def test_tailscaled_is_not_given_a_flag_it_rejects():
     # tailscaled has no --netfilter-mode (only `tailscale up` does). Passing it
     # made every exit node fail to start.
     supervisor = (PROJECT_ROOT / "multi-entrypoint.sh").read_text(encoding="utf-8")
-    daemon = supervisor[supervisor.index("tailscaled --state="):supervisor.index("TS_PIDS[$i]=$!")]
+    daemon = supervisor[supervisor.index("tailscaled --state="):supervisor.index("TN_PIDS[$k]=$!")]
 
     assert "netfilter-mode" not in daemon
-    assert "netfilter-mode=off" in supervisor[supervisor.index('"${TS_SOCKETS[$i]}" up --authkey='):]
+    assert "netfilter-mode=off" in supervisor[supervisor.index('"${TN_SOCKS[$k]}" up --authkey='):]
 
 
 def test_the_node_from_env_keeps_its_name_files_and_identity():
     supervisor = (PROJECT_ROOT / "multi-entrypoint.sh").read_text(encoding="utf-8")
 
     assert 'PROFILE_HOSTNAMES[$i]="${TS_HOSTNAME:-protonvpn-bridge}"' in supervisor
-    assert 'state_file="$STATE_ROOT/tailscaled.state"' in supervisor
+    assert 'TN_STATEF[$k]="$STATE_ROOT/tailscaled.state"' in supervisor
     assert "find_vpn_file \"$LEGACY_WG_DIR\" conf vpn.conf protonvpn.conf" in supervisor
     assert "sync_profile main" in supervisor
 
@@ -108,8 +108,9 @@ def test_the_node_from_env_keeps_its_name_files_and_identity():
 def test_tailscale_underlay_is_kept_for_every_node():
     supervisor = (PROJECT_ROOT / "multi-entrypoint.sh").read_text(encoding="utf-8")
 
-    assert 'sport "$((TS_PORT + i))"' in supervisor
-    assert 'tailscaled --state="$state_file"' in supervisor and '--port="$((TS_PORT + i))"' in supervisor
+    assert 'sport "$((TS_PORT + k))"' in supervisor
+    assert 'tailscaled --state="$state_file"' in supervisor and '--port="${TN_PORTS[$k]}"' in supervisor
+    assert 'TN_PORTS[$k]="$((TS_PORT + k))"' in supervisor
 
 
 def test_usage_history_lives_in_the_status_volume():
