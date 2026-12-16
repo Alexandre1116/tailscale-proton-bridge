@@ -309,7 +309,7 @@
   <div class="page-head">
     <div>
       <h1>Settings</h1>
-      <p class="muted">Single-exit-node configuration. When profiles exist under Exit nodes, the VPN section here is ignored. Restart the bridge after saving.</p>
+      <p class="muted">How you reach this Web UI and how it shows data. VPN files and tailnets are managed under Exit nodes.</p>
     </div>
   </div>
 
@@ -352,6 +352,11 @@
   <form id="configuration-form" method="post" action="{{ url_for('save') }}" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
+    {% if profiles|selectattr('legacy')|list or files_present.wireguard or files_present.openvpn_conf or env.VPN_USER or env.TS_HOSTNAME or secrets_set.TS_AUTHKEY or secrets_set.VPN_PASSWORD %}
+    <div class="card">
+      <div class="card-head"><h2>Original exit node</h2></div>
+      <p class="muted small">This exit node comes from the <code>.env</code> file and the <code>vpn</code> folder. Changes here need the bridge restarted (<code>docker compose up -d --build vpn-tailscale-bridge</code>). New exit nodes are added under Exit nodes.</p>
+    </div>
     <div class="card">
       <div class="card-head"><h2>VPN</h2></div>
       <p class="muted small">Works with any provider that gives you a WireGuard <code>.conf</code> or an OpenVPN <code>.ovpn</code> file.</p>
@@ -393,6 +398,8 @@
       <input type="password" name="ts_authkey" autocomplete="new-password" placeholder="{{ 'tskey-auth-••••••••' if secrets_set.TS_AUTHKEY else 'tskey-auth-...' }}">
     </div>
 
+    {% endif %}
+
     <div class="card">
       <div class="card-head"><h2>Web UI</h2></div>
       <div class="grid2">
@@ -421,15 +428,14 @@
     </div>
 
     <div class="actions form-actions">
-      <button type="submit" class="btn primary">Save configuration</button>
-      <a class="btn" href="{{ url_for('wizard') }}">Run setup wizard again</a>
+      <button type="submit" class="btn primary">Save settings</button>
     </div>
   </form>
 
   <div class="card callout">
     <h2>Apply changes</h2>
-    <p class="muted small">Saving updates <code>.env</code> and <code>./vpn</code> only. The bridge and Web UI read them at start. Run this on the host:</p>
-    <pre class="code">docker compose up -d --build vpn-tailscale-bridge webui</pre>
+    <p class="muted small">Web UI changes are read when it starts. Run this on the host:</p>
+    <pre class="code">docker compose up -d webui</pre>
   </div>
 </section>
 

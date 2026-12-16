@@ -924,14 +924,19 @@ def save():
         return redirect(url_for(error_target))
 
     updates = {
-        "VPN_TYPE": vpn_type,
-        "TS_EXTRA_ARGS": request.form.get("ts_extra_args", "").strip(),
-        "VPN_USER": (request.form.get("vpn_user") or request.form.get("protonvpn_user") or "").strip(),
         "WEBUI_USERNAME": request.form.get("webui_username", "").strip() or "admin",
         "WEBUI_PROTOCOL": request.form.get("webui_protocol", "http").strip().lower(),
         "WEBUI_ACCESS_MODE": request.form.get("webui_access_mode", "all").strip().lower(),
         "WEBUI_BIND_ADDRESS": request.form.get("webui_bind_address", "0.0.0.0").strip(),
     }
+    # Settings no longer carries the original node's fields unless that node
+    # exists, so a missing field must keep what is saved, not blank it.
+    if is_wizard or "vpn_type" in request.form:
+        updates["VPN_TYPE"] = vpn_type
+    if is_wizard or "ts_extra_args" in request.form:
+        updates["TS_EXTRA_ARGS"] = request.form.get("ts_extra_args", "").strip()
+    if is_wizard or any(k in request.form for k in ("vpn_user", "protonvpn_user")):
+        updates["VPN_USER"] = (request.form.get("vpn_user") or request.form.get("protonvpn_user") or "").strip()
     # The updates tab has its own form. Only touch the schedule here when an
     # older form still submits it, so saving the configuration never disables it.
     if ts_hostname:
@@ -973,7 +978,7 @@ def save():
     # Keep the legacy names in step when an older .env still defines them, so
     # the value saved here is never shadowed by a stale PROTONVPN_* entry.
     current_env = load_env()
-    if "PROTONVPN_USER" in current_env:
+    if "PROTONVPN_USER" in current_env and "VPN_USER" in updates:
         updates["PROTONVPN_USER"] = updates["VPN_USER"]
     if "PROTONVPN_PASSWORD" in current_env and vpn_password:
         updates["PROTONVPN_PASSWORD"] = vpn_password

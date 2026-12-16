@@ -343,3 +343,30 @@ def test_per_tailnet_traffic_is_written_next_to_the_totals(supervisor):
 def test_the_container_health_check_ignores_a_node_with_every_tailnet_off():
     healthcheck = (PROJECT_ROOT / "healthcheck.sh").read_text(encoding="utf-8")
     assert "'\"enabled\":true'" in healthcheck
+
+
+def test_settings_has_no_vpn_or_tailscale_form_on_a_fresh_install(ui, tmp_path):
+    (tmp_path / ".env").write_text("SETUP_COMPLETE=1\n")
+    html = ui.get("/?skip_wizard=1").get_data(as_text=True)
+    assert 'name="webui_username"' in html and 'id="unit-speed"' in html
+    for gone in ('name="vpn_type"', 'name="wg_conf"', 'name="ts_authkey"', "Run setup wizard again"):
+        assert gone not in html
+
+
+def test_settings_keeps_the_original_node_form_when_it_exists(ui, tmp_path):
+    (tmp_path / ".env").write_text("SETUP_COMPLETE=1\nTS_HOSTNAME=old-node\nVPN_USER=old\n")
+    html = ui.get("/?skip_wizard=1").get_data(as_text=True)
+    assert 'name="vpn_type"' in html and 'name="ts_authkey"' in html
+
+
+def test_saving_web_ui_settings_leaves_the_original_node_values_alone(ui, tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("SETUP_COMPLETE=1\nVPN_TYPE=wireguard\nVPN_USER=keep\nTS_EXTRA_ARGS=--x\nTS_HOSTNAME=old-node\n")
+    page = ui.get("/?skip_wizard=1").get_data(as_text=True)
+    token = page.split('name="csrf_token" value="')[1].split('"')[0]
+    ui.post("/save", data={"csrf_token": token, "webui_username": "me", "webui_protocol": "http",
+                           "webui_access_mode": "all", "webui_bind_address": "0.0.0.0"})
+    saved = env.read_text()
+    assert "WEBUI_USERNAME=me" in saved
+    assert "VPN_TYPE=wireguard" in saved and "VPN_USER=keep" in saved
+    assert "TS_EXTRA_ARGS=--x" in saved and "TS_HOSTNAME=old-node" in saved
