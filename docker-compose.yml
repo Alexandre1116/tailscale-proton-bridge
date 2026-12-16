@@ -1,6 +1,7 @@
 services:
   vpn-tailscale-bridge:
     build: .
+    image: ghcr.io/alexandre1116/tailscale-vpn-bridge-bridge:${APP_VERSION:-v1.1.0}
     container_name: tailscale-vpn-bridge
     restart: unless-stopped
     # Privilégios mínimos necessários para criar túneis VPN, gerir tabelas de
@@ -116,6 +117,7 @@ services:
 
   webui:
     build: ./webui
+    image: ghcr.io/alexandre1116/tailscale-vpn-bridge-webui:${APP_VERSION:-v1.1.0}
     container_name: tailscale-vpn-webui
     restart: unless-stopped
     read_only: true
@@ -173,6 +175,7 @@ services:
 
   updater:
     build: ./updater
+    image: ghcr.io/alexandre1116/tailscale-vpn-bridge-updater:${APP_VERSION:-v1.1.0}
     container_name: tailscale-vpn-updater
     restart: unless-stopped
     read_only: true

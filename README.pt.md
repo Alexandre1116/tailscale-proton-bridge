@@ -148,13 +148,15 @@ Pode optar por uma das duas vias (a Proton VPN suporta ambas no plano gratuito):
 
 ---
 
-### Passo 4: Construir e Iniciar os Contentores
+### Passo 4: Iniciar os contentores
 
-Com todas as configurações preparadas, inicie o container:
+Com todas as configurações preparadas, inicie os containers:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
+
+Isto descarrega as imagens já construídas (amd64 e arm64) do GitHub Container Registry, por isso nada é compilado na sua máquina. Para construir a partir do código, por exemplo depois de o editar, use `docker compose up -d --build`.
 
 Pode acompanhar a inicialização e os logs usando:
 ```bash

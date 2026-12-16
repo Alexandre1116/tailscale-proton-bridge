@@ -177,11 +177,13 @@ Edit `.env` with your settings:
 
 ---
 
-### Step 4: Build & Launch Container
+### Step 4: Launch the containers
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
+
+This downloads the prebuilt images (amd64 and arm64) from GitHub Container Registry, so nothing is compiled on your machine. To build them from the source instead, for example after editing the code, use `docker compose up -d --build`.
 
 View live container logs:
 ```bash
