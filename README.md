@@ -71,6 +71,22 @@ v1.0.0 renamed the project to **Tailscale VPN Bridge** and added a sign-in page 
 - If you use the Web UI to save settings, the daily-update schedule now has its own form on the Updates tab.
 
 
+## How it differs from Gluetun
+
+[Gluetun](https://github.com/qdm12/gluetun) is an excellent VPN client container with built-in support for many providers, and the usual way to put other containers behind a VPN. Tailscale VPN Bridge solves a different problem: it makes the VPN show up as a **Tailscale exit node**, so your phone or laptop can pick it from the Tailscale app.
+
+| | Tailscale VPN Bridge | Gluetun |
+|---|---|---|
+| Main use | Exit nodes for your tailnet | Put containers behind a VPN |
+| Tailscale | Built in, one device per node | You add and wire it yourself |
+| VPN config | Upload your own `.conf` or `.ovpn` | Pick a provider and server from a list |
+| Several nodes | Yes, each with its own switch | One container per tunnel |
+| Web UI | Setup, live traffic, updates | Control server (API) |
+
+Use Gluetun if you want to route containers through a provider on the same host. Use this project if you want to choose a country from the Tailscale app on any device.
+
+---
+
 ## Features
 
 - **WireGuard & OpenVPN Support**: Optimized for WireGuard (faster speed, minimal CPU usage) with full OpenVPN fallback.

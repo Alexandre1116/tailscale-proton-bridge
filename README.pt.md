@@ -63,6 +63,22 @@ A Web UI segue a definição clara ou escura do seu sistema.
 
 ---
 
+## Diferenças face ao Gluetun
+
+O [Gluetun](https://github.com/qdm12/gluetun) é um excelente container cliente de VPN, com muitos fornecedores integrados, e a forma habitual de pôr outros containers atrás de uma VPN. O Tailscale VPN Bridge resolve outro problema: a VPN aparece como um **exit node do Tailscale**, e o telemóvel ou o portátil escolhe-o na app do Tailscale.
+
+| | Tailscale VPN Bridge | Gluetun |
+|---|---|---|
+| Uso principal | Exit nodes para a tailnet | Pôr containers atrás de uma VPN |
+| Tailscale | Integrado, um dispositivo por nó | Tem de o juntar e ligar |
+| Configuração VPN | Envia o seu `.conf` ou `.ovpn` | Escolhe fornecedor e servidor numa lista |
+| Vários nós | Sim, cada um com o seu interruptor | Um container por túnel |
+| Web UI | Configuração, tráfego em tempo real, updates | Servidor de controlo (API) |
+
+Use o Gluetun para encaminhar containers por um fornecedor no mesmo anfitrião. Use este projeto para escolher um país na app do Tailscale em qualquer dispositivo.
+
+---
+
 ## Requisitos Prévios
 
 1. **Conta Proton VPN** (o plano Free/Gratuito é totalmente compatível).
