@@ -25,13 +25,14 @@
 <p class="lead" style="margin-left:0">A short tour of what happens between your phone and the internet.</p>
 
 <h2>The path of a packet</h2>
-<div class="flow" role="img" aria-label="Your device, Tailscale, the bridge container, the VPN tunnel, the VPN server, the internet">
-<div class="n"><b>Your device</b>Tailscale app, exit node selected</div><div class="a" aria-hidden="true">&rarr;</div>
-<div class="n me"><b>Bridge container</b>Tailscale device with its own IP</div><div class="a" aria-hidden="true">&rarr;</div>
-<div class="n me"><b>VPN tunnel</b>WireGuard or OpenVPN, NAT and kill switch</div><div class="a" aria-hidden="true">&rarr;</div>
-<div class="n"><b>VPN server</b>Your provider</div><div class="a" aria-hidden="true">&rarr;</div>
-<div class="n"><b>Internet</b>Sees the VPN's public IP</div>
-</div>
+<ol class="flow" aria-label="The path of a packet, in five steps">
+<li><b>Your device</b>Tailscale app with the exit node selected</li>
+<li class="in"><b>Bridge container</b>A Tailscale device with its own IP</li>
+<li class="in"><b>VPN tunnel</b>WireGuard or OpenVPN, NAT and kill switch</li>
+<li><b>VPN server</b>Run by your provider</li>
+<li><b>Internet</b>Sees the VPN's public IP, not yours</li>
+</ol>
+<p class="flow-key"><span class="in">Runs inside the bridge container</span><span>Outside it</span></p>
 <ol>
 <li>Your device sends traffic over the normal encrypted Tailscale mesh to the bridge, which advertises itself as an exit node.</li>
 <li>Inside the container, forwarded packets are NATed onto the VPN interface (<code>vpn0</code>, <code>vpn1</code>, and so on).</li>
