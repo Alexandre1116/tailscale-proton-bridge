@@ -1,0 +1,51 @@
+name: Bug report
+description: Something does not work as the README says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Check [Troubleshooting](https://github.com/Alexandre1116/tailscale-vpn-bridge#troubleshooting) first, it covers the most common first-start problems.
+        **Never paste auth keys, passwords, your `.env`, or your VPN file.** Remove them from logs before posting.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in the top bar of the Web UI, for example v1.1.0.
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Where does it run?
+      options:
+        - Debian / Ubuntu with Docker Engine
+        - Proxmox LXC with Docker inside
+        - Synology / other NAS
+        - Raspberry Pi (arm64)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: vpn
+    attributes:
+      label: VPN type
+      options: [WireGuard, OpenVPN, Both, Not related to the VPN]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "Output of `docker compose ps` and `docker compose logs --tail 80` for the failing service, with secrets removed."
+      render: shell
