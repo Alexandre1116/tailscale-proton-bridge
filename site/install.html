@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install | Tailscale VPN Bridge</title>
+<meta name="description" content="Install Tailscale VPN Bridge with Docker Compose in about five minutes.">
+<meta property="og:title" content="Install | Tailscale VPN Bridge">
+<meta property="og:description" content="Install Tailscale VPN Bridge with Docker Compose in about five minutes.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://alexandre1116.github.io/tailscale-vpn-bridge/media/social-preview.png">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="media/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top"><div class="bar">
+<a class="brand" href="index.html"><img src="media/logo.svg" alt="" width="30" height="30">Tailscale VPN Bridge</a>
+<nav class="main" aria-label="Main"><a href="index.html">Home</a><a href="how-it-works.html">How it works</a><a href="install.html" aria-current="page">Install</a><a href="docs.html">Documentation</a><a href="https://github.com/Alexandre1116/tailscale-vpn-bridge">GitHub</a></nav>
+</div></header>
+<main id="content">
+
+<h1 style="text-align:left">Install</h1>
+<p class="lead" style="margin-left:0">About five minutes with Docker. You need a VPN account that gives you a WireGuard or OpenVPN file, and a Tailscale account.</p>
+
+<h2>Requirements</h2>
+<ul>
+<li>A Linux host with Docker and Docker Compose: a PC, server, Synology or QNAP NAS, or a Raspberry Pi 4/5 on 64-bit Linux. The host needs <code>/dev/net/tun</code>.</li>
+<li>A VPN provider that offers a WireGuard <code>.conf</code> or an OpenVPN <code>.ovpn</code> file.</li>
+<li>A Tailscale account with access to the admin console.</li>
+</ul>
+<div class="note">Docker Desktop on Windows or macOS is not supported for the bridge. The exit node needs the Linux TUN device and host networking.</div>
+
+<h2>Steps</h2>
+<ol class="steps">
+<li><h3>Get the project</h3>
+<pre><code>git clone https://github.com/Alexandre1116/tailscale-vpn-bridge.git
+cd tailscale-vpn-bridge
+cp .env.example .env</code></pre></li>
+<li><h3>Edit <code>.env</code></h3>
+<p>Set a Web UI password. The Web UI refuses to start with an empty one. Also set the absolute path of the folder you just cloned, so the updater can install releases. You can leave everything else as it is for now.</p>
+<pre><code>WEBUI_USERNAME=admin
+WEBUI_PASSWORD=choose-a-strong-password
+UPDATE_HOST_PROJECT_PATH=/absolute/path/to/tailscale-vpn-bridge</code></pre>
+<p>Run <code>pwd</code> inside the folder to see the path. Updates are optional: leave it empty if you will update by hand, but the one-click update will refuse to run.</p></li>
+<li><h3>Start it</h3>
+<pre><code>docker compose up -d</code></pre>
+<p>This pulls the prebuilt images from GitHub Container Registry. Nothing is compiled on your machine.</p></li>
+<li><h3>Open the Web UI</h3>
+<p>Go to <code>http://&lt;host-ip&gt;:8080</code>, sign in, and follow the four-step wizard. Drop your VPN file in and, if you have one, paste a reusable Tailscale auth key.</p>
+<p>The wizard saves to <code>.env</code> and <code>./vpn</code> only. Apply it by recreating the services on the host:</p>
+<pre><code>docker compose up -d --build vpn-tailscale-bridge webui</code></pre>
+<p>Without an auth key, the sign-in link then appears in the Web UI header and in <code>docker compose logs</code>.</p></li>
+<li><h3>Approve the exit node</h3>
+<p>Tailscale needs you to approve each exit node once. In the <a href="https://login.tailscale.com/admin/machines">admin console</a> open the machine's menu, choose <b>Edit route settings</b>, tick <b>Use as exit node</b> and save.</p></li>
+<li><h3>Use it</h3>
+<p>In the Tailscale app on any device, choose <b>Exit node</b> and pick the bridge. Check <a href="https://ipinfo.io">ipinfo.io</a> or <a href="https://dnsleaktest.com">dnsleaktest.com</a> to confirm the address and DNS belong to your VPN.</p></li>
+</ol>
+
+<h2>Prefer the terminal?</h2>
+<p>An interactive script creates the folders, writes <code>.env</code> and starts the containers.</p>
+<pre><code>python setup.py</code></pre>
+
+<h2>Add more exit nodes</h2>
+<p>Open <b>Exit nodes</b> in the Web UI and use <b>Add exit node</b>. Upload another VPN file and the wizard creates a new Tailscale device for it. See <a href="docs.html#exit-nodes">Exit nodes</a> in the documentation.</p>
+
+<h2>Proxmox and LXC</h2>
+<p>If the bridge fails to start in Docker inside an LXC container because of AppArmor, add this to <code>.env</code> rather than editing <code>docker-compose.yml</code>, because local edits block the updater:</p>
+<pre><code>BRIDGE_SECURITY_OPT=apparmor=unconfined</code></pre>
+
+</main>
+<footer><div><span>Tailscale VPN Bridge is open source under the <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/blob/main/LICENSE">MIT License</a>.</span><span><a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/latest">Releases</a> &middot; <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/issues">Issues</a> &middot; <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge">Source</a></span></div></footer>
+</body>
+</html>
