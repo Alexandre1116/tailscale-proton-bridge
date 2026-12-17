@@ -6,7 +6,7 @@
 
 **Encaminhe o tráfego privado do Tailscale por qualquer fornecedor WireGuard ou OpenVPN, com um container Docker por exit node.**
 
-<a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/latest">Releases</a> &middot; <a href="#instalação-rápida-recomendada-via-cli">Instalação rápida</a> &middot; <a href="#web-ui-de-configuração">Web UI</a> &middot; <a href="README.md">English</a>
+<a href="https://alexandre1116.github.io/tailscale-vpn-bridge/">Site (em inglês)</a> &middot; <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/latest">Releases</a> &middot; <a href="#instalação-rápida-recomendada-via-cli">Instalação rápida</a> &middot; <a href="#web-ui-de-configuração">Web UI</a> &middot; <a href="README.md">English</a>
 
 <a href="https://buymeacoffee.com/alexandre1116"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me a Coffee"></a>
 
