@@ -40,6 +40,9 @@ TRAFFIC_FILE = os.environ.get("TRAFFIC_FILE", "/var/run/bridge-status/traffic.js
 USAGE_FILE = os.environ.get("USAGE_FILE", os.path.join(os.path.dirname(TRAFFIC_FILE) or ".", "usage.tsv"))
 RECENT_FILE = os.environ.get("RECENT_FILE", os.path.join(os.path.dirname(TRAFFIC_FILE) or ".", "recent.tsv"))
 MAX_EXIT_NODES = 24
+# Tailnets per exit node, the one it always had included.
+MAX_TAILNETS = 6
+TN_STATS_DIR = os.environ.get("TN_STATS_DIR", os.path.join(os.path.dirname(TRAFFIC_FILE) or ".", "tn"))
 AUTH_URL_RE = re.compile(r"^https://login\.tailscale\.com/a/[A-Za-z0-9]+$")
 AUTHKEY_RE = re.compile(r"^tskey-[A-Za-z0-9_-]{10,200}$")
 UPDATE_STATE_PATH = os.environ.get("UPDATE_STATE_PATH", "/data/update-state/state.json")
@@ -558,6 +561,55 @@ def _profile_value(path, key, default=""):
     return default
 
 
+def read_tailnets(profile_id, profile_dir, runtime_item, primary_name_hint="", node_enabled=True):
+    """The tailnets of one exit node: the primary one it always had, then the extra ones.
+
+    The names, switches and keys are on disk; what is running comes from the
+    status the bridge writes. An older bridge writes no tailnets, then the
+    primary one is shown with the state of the node.
+    """
+    running = {}
+    for item in (runtime_item or {}).get("tailnets", []) or []:
+        if isinstance(item, dict) and item.get("id"):
+            running[item["id"]] = item
+    primary_env = os.path.join(profile_dir, "tailnet-primary.env")
+    primary_status = running.get("primary")
+    if primary_status is None and runtime_item:
+        primary_status = {
+            "state": runtime_item.get("state", ""), "ip": runtime_item.get("tailscale_ip", ""),
+            "auth_url": runtime_item.get("auth_url", ""), "error": runtime_item.get("error", ""),
+            "up": bool(runtime_item.get("connected")),
+        }
+    tailnets = [{
+        "id": "primary",
+        "name": _profile_value(primary_env, "NAME", "") or "Main",
+        "primary": True,
+        "enabled": _profile_value(primary_env, "ENABLED", "1") != "0",
+        "authkey_set": os.path.isfile(os.path.join(profile_dir, "ts_authkey")),
+        "hostname": primary_name_hint,
+        "status": primary_status or {},
+    }]
+    extras_dir = os.path.join(profile_dir, "tailnets")
+    try:
+        names = sorted(os.listdir(extras_dir))
+    except OSError:
+        names = []
+    for tid in names:
+        meta = os.path.join(extras_dir, tid, "tailnet.env")
+        if not PROFILE_ID_RE.fullmatch(tid) or tid == "primary" or not os.path.isfile(meta):
+            continue
+        tailnets.append({
+            "id": tid,
+            "name": _profile_value(meta, "NAME", tid) or tid,
+            "primary": False,
+            "enabled": _profile_value(meta, "ENABLED", "1") != "0",
+            "authkey_set": os.path.isfile(os.path.join(extras_dir, tid, "ts_authkey")),
+            "hostname": _profile_value(meta, "TS_HOSTNAME", primary_name_hint),
+            "status": running.get(tid, {}),
+        })
+    return tailnets
+
+
 def list_profiles():
     """Return profile metadata without ever returning credential contents."""
     profiles = []
@@ -604,6 +656,7 @@ def list_profiles():
         item["enabled"] = _profile_value(metadata_path, "ENABLED", "1") != "0"
         item["legacy"] = _profile_value(metadata_path, "LEGACY", "0") == "1"
         item["status"] = runtime.get(profile_id, {})
+        item["tailnets"] = read_tailnets(profile_id, profile_dir, item["status"], item["ts_hostname"])
         profiles.append(item)
     return profiles
 
@@ -623,14 +676,17 @@ def legacy_node(profiles, env_values, files_present):
     for item in read_status().get("profiles", []):
         if isinstance(item, dict) and item.get("id") == "main":
             runtime = item
+    main_dir = os.path.join(PROFILES_DIR, "main")
+    hostname = env_values.get("TS_HOSTNAME", "")
     return {
         "id": "main",
         "name": env_values.get("TS_HOSTNAME") or "Main exit node",
         "vpn_type": env_values.get("VPN_TYPE", "auto"),
-        "ts_hostname": env_values.get("TS_HOSTNAME", ""),
+        "ts_hostname": hostname,
         "legacy": True,
         "enabled": True,
         "status": runtime,
+        "tailnets": read_tailnets("main", main_dir, runtime, hostname),
     }
 
 
@@ -868,14 +924,19 @@ def save():
         return redirect(url_for(error_target))
 
     updates = {
-        "VPN_TYPE": vpn_type,
-        "TS_EXTRA_ARGS": request.form.get("ts_extra_args", "").strip(),
-        "VPN_USER": (request.form.get("vpn_user") or request.form.get("protonvpn_user") or "").strip(),
         "WEBUI_USERNAME": request.form.get("webui_username", "").strip() or "admin",
         "WEBUI_PROTOCOL": request.form.get("webui_protocol", "http").strip().lower(),
         "WEBUI_ACCESS_MODE": request.form.get("webui_access_mode", "all").strip().lower(),
         "WEBUI_BIND_ADDRESS": request.form.get("webui_bind_address", "0.0.0.0").strip(),
     }
+    # Settings no longer carries the original node's fields unless that node
+    # exists, so a missing field must keep what is saved, not blank it.
+    if is_wizard or "vpn_type" in request.form:
+        updates["VPN_TYPE"] = vpn_type
+    if is_wizard or "ts_extra_args" in request.form:
+        updates["TS_EXTRA_ARGS"] = request.form.get("ts_extra_args", "").strip()
+    if is_wizard or any(k in request.form for k in ("vpn_user", "protonvpn_user")):
+        updates["VPN_USER"] = (request.form.get("vpn_user") or request.form.get("protonvpn_user") or "").strip()
     # The updates tab has its own form. Only touch the schedule here when an
     # older form still submits it, so saving the configuration never disables it.
     if ts_hostname:
@@ -917,7 +978,7 @@ def save():
     # Keep the legacy names in step when an older .env still defines them, so
     # the value saved here is never shadowed by a stale PROTONVPN_* entry.
     current_env = load_env()
-    if "PROTONVPN_USER" in current_env:
+    if "PROTONVPN_USER" in current_env and "VPN_USER" in updates:
         updates["PROTONVPN_USER"] = updates["VPN_USER"]
     if "PROTONVPN_PASSWORD" in current_env and vpn_password:
         updates["PROTONVPN_PASSWORD"] = vpn_password
@@ -1098,27 +1159,30 @@ def api_status():
 
 # --- traffic history -----------------------------------------------------------
 
-def read_usage(today=None):
-    """Bytes moved through the VPN over the last 30, 60 and 90 days.
-
-    usage.tsv has one "YYYY-MM-DD rx tx" line per day and is written by the
-    bridge. rx is data downloaded through the VPN, tx is data uploaded.
-    """
-    today = today or datetime.now(timezone.utc).date()
+def usage_days(paths):
+    """Bytes per day from one or more usage files: {date: (rx, tx)}, summed."""
     days = {}
-    try:
-        with open(USAGE_FILE, "r", encoding="utf-8") as f:
-            for line in f:
-                parts = line.split()
-                if len(parts) != 3:
-                    continue
-                try:
-                    day = datetime.strptime(parts[0], "%Y-%m-%d").date()
-                    days[day] = (max(0, int(parts[1])), max(0, int(parts[2])))
-                except ValueError:
-                    continue
-    except OSError:
-        pass
+    for path in paths:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) != 3:
+                        continue
+                    try:
+                        day = datetime.strptime(parts[0], "%Y-%m-%d").date()
+                        rx, tx = max(0, int(parts[1])), max(0, int(parts[2]))
+                    except ValueError:
+                        continue
+                    old = days.get(day, (0, 0))
+                    days[day] = (old[0] + rx, old[1] + tx)
+        except OSError:
+            continue
+    return days
+
+
+def usage_summary(days, today=None):
+    today = today or datetime.now(timezone.utc).date()
     windows = {}
     for window in (30, 60, 90):
         start = today - timedelta(days=window - 1)
@@ -1128,28 +1192,81 @@ def read_usage(today=None):
     return {"windows": windows, "since": min(days).isoformat() if days else None}
 
 
-def read_recent(limit=150):
-    """Recent transfer rates in bytes per second: [[epoch_ms, rx, tx], ...]."""
-    samples = []
-    try:
-        with open(RECENT_FILE, "r", encoding="utf-8") as f:
-            lines = f.readlines()[-(limit + 1):]
-    except OSError:
-        return samples
-    previous = None
-    for line in lines:
-        parts = line.split()
-        if len(parts) != 3:
-            continue
+def read_usage(today=None, path=None):
+    """Bytes moved through the VPN over the last 30, 60 and 90 days.
+
+    usage.tsv has one "YYYY-MM-DD rx tx" line per day and is written by the
+    bridge. rx is data downloaded through the VPN, tx is data uploaded.
+    """
+    return usage_summary(usage_days([path or USAGE_FILE]), today)
+
+
+def read_recent(limit=150, path=None, paths=None):
+    """Recent transfer rates in bytes per second: [[epoch_ms, rx, tx], ...].
+
+    With several files (one tailnet on several exit nodes) the bytes of every
+    sample taken at the same moment are added before the rate is worked out.
+    """
+    merged = {}
+    for source in (paths or [path or RECENT_FILE]):
         try:
-            stamp, rx, tx = int(parts[0]), max(0, int(parts[1])), max(0, int(parts[2]))
-        except ValueError:
+            with open(source, "r", encoding="utf-8") as f:
+                lines = f.readlines()[-(limit + 1):]
+        except OSError:
             continue
+        for line in lines:
+            parts = line.split()
+            if len(parts) != 3:
+                continue
+            try:
+                stamp, rx, tx = int(parts[0]), max(0, int(parts[1])), max(0, int(parts[2]))
+            except ValueError:
+                continue
+            old = merged.get(stamp, (0, 0))
+            merged[stamp] = (old[0] + rx, old[1] + tx)
+    samples = []
+    previous = None
+    for stamp in sorted(merged):
+        rx, tx = merged[stamp]
         if previous is not None and stamp > previous:
             seconds = (stamp - previous) / 1000.0
             samples.append([stamp, round(rx / seconds), round(tx / seconds)])
         previous = stamp
     return samples[-limit:]
+
+
+def tailnet_stats_path(node_id, tailnet_id, kind):
+    return os.path.join(TN_STATS_DIR, f"{node_id}__{tailnet_id}.{kind}.tsv")
+
+
+def read_tailnet_traffic():
+    """Chart samples and 30/60/90-day totals for every tailnet, each on its own.
+
+    A tailnet is a network of your Tailscale account, so the same one can be
+    served by several exit nodes. Tailnets with the same name are counted
+    together. The numbers are what the devices of that tailnet moved through
+    the bridge, measured on the Tailscale interface of the tailnet itself.
+    """
+    groups = {}
+    for node in all_nodes():
+        for tailnet in node.get("tailnets", []):
+            key = slugify(tailnet["name"]) or tailnet["id"]
+            group = groups.setdefault(key, {"key": key, "name": tailnet["name"], "nodes": [], "on": False, "usage": [], "recent": []})
+            group["nodes"].append(node["name"])
+            group["on"] = group["on"] or (bool(tailnet["enabled"]) and bool(node.get("enabled", True)))
+            group["usage"].append(tailnet_stats_path(node["id"], tailnet["id"], "usage"))
+            group["recent"].append(tailnet_stats_path(node["id"], tailnet["id"], "recent"))
+    result = []
+    for group in groups.values():
+        result.append({
+            "key": group["key"],
+            "name": group["name"],
+            "nodes": group["nodes"],
+            "on": group["on"],
+            "recent": read_recent(paths=group["recent"]),
+            "usage": usage_summary(usage_days(group["usage"])),
+        })
+    return result
 
 
 @app.route("/api/traffic", methods=["GET"])
@@ -1158,6 +1275,7 @@ def api_traffic():
     return jsonify({
         "recent": read_recent(),
         "usage": read_usage(),
+        "tailnets": read_tailnet_traffic(),
         "interval": STATUS_UPDATE_INTERVAL,
         "server_time": int(time.time() * 1000),
     })
@@ -1325,6 +1443,180 @@ def api_node_qr(profile_id):
         if isinstance(item, dict) and item.get("id") == profile_id:
             auth_url = str(item.get("auth_url") or "")
     # Only Tailscale sign-in links are ever encoded, never arbitrary text.
+    if not AUTH_URL_RE.fullmatch(auth_url):
+        abort(404)
+    buffer = io.BytesIO()
+    segno.make(auth_url, error="m").save(buffer, kind="svg", scale=6, border=2, dark="#1f1e1e", light="#ffffff", xmldecl=False)
+    response = Response(buffer.getvalue(), mimetype="image/svg+xml")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+# --- tailnets of an exit node ---------------------------------------------------
+
+def tailnet_dir(profile_id, tailnet_id=None):
+    base = profile_path(profile_id)
+    return base if tailnet_id in (None, "primary") else os.path.join(base, "tailnets", tailnet_id)
+
+
+def node_exists(profile_id):
+    if not PROFILE_ID_RE.fullmatch(profile_id):
+        return False
+    if os.path.isfile(os.path.join(profile_path(profile_id), "profile.env")):
+        return True
+    files = files_present_state()
+    return profile_id == "main" and bool(files["wireguard"] or files["openvpn_conf"])
+
+
+def tailnet_exists(profile_id, tailnet_id):
+    if not node_exists(profile_id) or not PROFILE_ID_RE.fullmatch(tailnet_id):
+        return False
+    if tailnet_id == "primary":
+        return True
+    return os.path.isfile(os.path.join(tailnet_dir(profile_id, tailnet_id), "tailnet.env"))
+
+
+def write_env_lines(path, updates):
+    """Change KEY=value lines in a small env file and keep the others."""
+    lines = []
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as f:
+            lines = [line for line in f.read().splitlines() if line.partition("=")[0] not in updates]
+    lines += [f"{key}={value}" for key, value in updates.items()]
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    save_private_file(path, "\n".join(lines) + "\n")
+
+
+def unique_tailnet_id(profile_id, base):
+    base = base or "tailnet"
+    if base == "primary":
+        base = "tailnet"
+    candidate, n = base, 2
+    while os.path.exists(os.path.join(profile_path(profile_id), "tailnets", candidate)):
+        suffix = f"-{n}"
+        candidate = base[: 31 - len(suffix)].rstrip("-") + suffix
+        n += 1
+    return candidate
+
+
+@app.route("/api/nodes/<profile_id>/tailnets", methods=["POST"])
+@require_auth
+def api_create_tailnet(profile_id):
+    """Add another tailnet to an exit node. It shares the node's VPN tunnel."""
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    if not node_exists(profile_id):
+        return json_error("Unknown exit node.", 404)
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    authkey = str(data.get("authkey") or "").strip()
+    if not PROFILE_NAME_RE.fullmatch(name):
+        return json_error("Give the tailnet a short name (letters, numbers, spaces, dots, hyphens).")
+    if authkey and not AUTHKEY_RE.fullmatch(authkey):
+        return json_error("That does not look like a Tailscale auth key (it starts with tskey-).")
+    node = next((item for item in all_nodes() if item["id"] == profile_id), None)
+    if node and len(node.get("tailnets", [])) >= MAX_TAILNETS:
+        return json_error(f"An exit node can serve up to {MAX_TAILNETS} tailnets.")
+    tailnet_id = unique_tailnet_id(profile_id, slugify(name))
+    directory = tailnet_dir(profile_id, tailnet_id)
+    hostname = (node or {}).get("ts_hostname") or f"vpn-{profile_id}"
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        if authkey:
+            save_private_file(os.path.join(directory, "ts_authkey"), authkey)
+        # tailnet.env goes last: the bridge starts a tailnet as soon as it appears.
+        save_private_file(os.path.join(directory, "tailnet.env"), f"NAME={name}\nTS_HOSTNAME={hostname}\nENABLED=1\n")
+    except OSError as exc:
+        shutil.rmtree(directory, ignore_errors=True)
+        return json_error(f"Could not save the tailnet: {exc.strerror or exc}", 500)
+    return jsonify({"node": profile_id, "id": tailnet_id, "name": name, "hostname": hostname}), 201
+
+
+@app.route("/api/nodes/<profile_id>/tailnets/<tailnet_id>/enabled", methods=["POST"])
+@require_auth
+def api_tailnet_enabled(profile_id, tailnet_id):
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("enabled"), bool):
+        return json_error("Send {\"enabled\": true} or {\"enabled\": false}.")
+    if not tailnet_exists(profile_id, tailnet_id):
+        return json_error("Unknown tailnet.", 404)
+    path = os.path.join(tailnet_dir(profile_id, tailnet_id), "tailnet-primary.env" if tailnet_id == "primary" else "tailnet.env")
+    try:
+        write_env_lines(path, {"ENABLED": "1" if data["enabled"] else "0"})
+    except OSError as exc:
+        return json_error(f"Could not save: {exc.strerror or exc}", 500)
+    return jsonify({"node": profile_id, "id": tailnet_id, "enabled": data["enabled"]})
+
+
+@app.route("/api/nodes/<profile_id>/tailnets/<tailnet_id>/authkey", methods=["POST"])
+@require_auth
+def api_tailnet_authkey(profile_id, tailnet_id):
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    if not tailnet_exists(profile_id, tailnet_id):
+        return json_error("Unknown tailnet.", 404)
+    if tailnet_id == "primary" and (
+        profile_id == "main"
+        or _profile_value(os.path.join(profile_path(profile_id), "profile.env"), "LEGACY") == "1"
+    ):
+        return json_error("This node signs in with TS_AUTHKEY in Settings.")
+    authkey = ((request.get_json(silent=True) or {}).get("authkey") or "").strip()
+    if not AUTHKEY_RE.fullmatch(authkey):
+        return json_error("That does not look like a Tailscale auth key (it starts with tskey-).")
+    save_private_file(os.path.join(tailnet_dir(profile_id, tailnet_id), "ts_authkey"), authkey)
+    return jsonify({"node": profile_id, "id": tailnet_id})
+
+
+@app.route("/api/nodes/<profile_id>/tailnets/<tailnet_id>/rename", methods=["POST"])
+@require_auth
+def api_tailnet_rename(profile_id, tailnet_id):
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    if not tailnet_exists(profile_id, tailnet_id):
+        return json_error("Unknown tailnet.", 404)
+    name = str((request.get_json(silent=True) or {}).get("name") or "").strip()
+    if not PROFILE_NAME_RE.fullmatch(name):
+        return json_error("Give the tailnet a short name (letters, numbers, spaces, dots, hyphens).")
+    path = os.path.join(tailnet_dir(profile_id, tailnet_id), "tailnet-primary.env" if tailnet_id == "primary" else "tailnet.env")
+    try:
+        write_env_lines(path, {"NAME": name})
+    except OSError as exc:
+        return json_error(f"Could not save: {exc.strerror or exc}", 500)
+    return jsonify({"node": profile_id, "id": tailnet_id, "name": name})
+
+
+@app.route("/api/nodes/<profile_id>/tailnets/<tailnet_id>", methods=["DELETE"])
+@require_auth
+def api_tailnet_delete(profile_id, tailnet_id):
+    """Remove an extra tailnet. The first one goes away with the exit node."""
+    if not csrf_valid():
+        return json_error("Your session expired. Reload the page and try again.")
+    if tailnet_id == "primary":
+        return json_error("The first tailnet goes away with the exit node. Switch it off instead.")
+    if not tailnet_exists(profile_id, tailnet_id):
+        return json_error("Unknown tailnet.", 404)
+    shutil.rmtree(tailnet_dir(profile_id, tailnet_id), ignore_errors=True)
+    for kind in ("usage", "recent"):
+        try:
+            os.remove(tailnet_stats_path(profile_id, tailnet_id, kind))
+        except OSError:
+            pass
+    return jsonify({"node": profile_id, "id": tailnet_id})
+
+
+@app.route("/api/nodes/<profile_id>/tailnets/<tailnet_id>/qr.svg", methods=["GET"])
+@require_auth
+def api_tailnet_qr(profile_id, tailnet_id):
+    if segno is None or not tailnet_exists(profile_id, tailnet_id):
+        abort(404)
+    auth_url = ""
+    for item in read_status().get("profiles", []):
+        if isinstance(item, dict) and item.get("id") == profile_id:
+            for tailnet in item.get("tailnets", []) or []:
+                if isinstance(tailnet, dict) and tailnet.get("id") == tailnet_id:
+                    auth_url = str(tailnet.get("auth_url") or "")
     if not AUTH_URL_RE.fullmatch(auth_url):
         abort(404)
     buffer = io.BytesIO()

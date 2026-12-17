@@ -76,7 +76,8 @@
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   }
 
-  function createChart(canvas) {
+  function createChart(canvas, tipId) {
+    tipId = tipId || "chart-tip";
     var ctx = canvas.getContext("2d");
     var state = { samples: [], width: 0, height: 0, hover: null, windowMs: 5 * 60 * 1000 };
 
@@ -180,7 +181,7 @@
       var rect = canvas.getBoundingClientRect();
       state.hover = event.clientX - rect.left;
       var near = draw();
-      var tip = document.getElementById("chart-tip");
+      var tip = document.getElementById(tipId);
       if (near && tip) {
         tip.hidden = false;
         tip.textContent = new Date(near[0]).toLocaleTimeString() + "  down " + formatRate(near[1]) + "  up " + formatRate(near[2]);
@@ -189,7 +190,7 @@
     });
     canvas.addEventListener("mouseleave", function () {
       state.hover = null; draw();
-      var tip = document.getElementById("chart-tip");
+      var tip = document.getElementById(tipId);
       if (tip) tip.hidden = true;
     });
     window.addEventListener("resize", resize);
@@ -226,6 +227,94 @@
     if (data.usage && data.usage.since) {
       setText("usage-since", "Counted through the VPN since " + data.usage.since);
     }
+    applyTailnetTraffic(data.tailnets);
+  }
+
+  // ---- one panel per tailnet --------------------------------------------------
+  // Shown only when the bridge serves more than one tailnet. With a single one
+  // the total above already is that tailnet.
+  var tailnetCharts = {};
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function buildTailnetPanel(group) {
+    var panel = el("div", "tn-panel");
+    panel.dataset.key = group.key;
+    var head = el("div", "tn-panel-head");
+    head.appendChild(el("h3", "", group.name));
+    head.appendChild(el("span", "muted small tn-nodes"));
+    head.appendChild(el("span", "tn-rates"));
+    panel.appendChild(head);
+    var wrap = el("div", "chart-wrap");
+    var canvas = el("canvas");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "Live download and upload speed of the tailnet " + group.name);
+    var tip = el("div", "chart-tip");
+    tip.id = "tn-tip-" + group.key;
+    tip.hidden = true;
+    var empty = el("div", "chart-empty", "No traffic yet on this tailnet.");
+    wrap.appendChild(canvas);
+    wrap.appendChild(empty);
+    wrap.appendChild(tip);
+    panel.appendChild(wrap);
+    var grid = el("div", "usage-grid");
+    [30, 60, 90].forEach(function (days) {
+      var cell = el("div", "usage-cell");
+      cell.appendChild(el("span", "stat-label", "Last " + days + " days"));
+      cell.appendChild(el("strong", "usage-total tn-total-" + days, "--"));
+      var small = el("small", "muted");
+      small.appendChild(el("span", "tn-rx-" + days, "--"));
+      small.appendChild(document.createTextNode(" down \u00b7 "));
+      small.appendChild(el("span", "tn-tx-" + days, "--"));
+      small.appendChild(document.createTextNode(" up"));
+      cell.appendChild(small);
+      grid.appendChild(cell);
+    });
+    panel.appendChild(grid);
+    return panel;
+  }
+
+  function applyTailnetTraffic(groups) {
+    var card = document.getElementById("tailnet-usage");
+    var holder = document.getElementById("tailnet-panels");
+    if (!card || !holder) return;
+    groups = Array.isArray(groups) ? groups : [];
+    card.hidden = groups.length < 2;
+    var seen = {};
+    groups.forEach(function (group) {
+      seen[group.key] = true;
+      var panel = holder.querySelector('[data-key="' + group.key + '"]');
+      if (!panel) {
+        panel = buildTailnetPanel(group);
+        holder.appendChild(panel);
+        tailnetCharts[group.key] = createChart(panel.querySelector("canvas"), "tn-tip-" + group.key);
+      }
+      panel.classList.toggle("off", !group.on);
+      panel.querySelector(".tn-nodes").textContent = (group.on ? "" : "switched off \u00b7 ") + group.nodes.join(", ");
+      var samples = group.recent || [];
+      tailnetCharts[group.key].setSamples(samples);
+      var empty = panel.querySelector(".chart-empty");
+      empty.hidden = samples.some(function (p) { return p[1] > 0 || p[2] > 0; });
+      var recent = samples.slice(-3);
+      var rx = recent.length ? recent.reduce(function (a, p) { return a + p[1]; }, 0) / recent.length : 0;
+      var tx = recent.length ? recent.reduce(function (a, p) { return a + p[2]; }, 0) / recent.length : 0;
+      panel.querySelector(".tn-rates").textContent = recent.length ? "down " + formatRate(rx) + "  up " + formatRate(tx) : "";
+      var windows = (group.usage && group.usage.windows) || {};
+      [30, 60, 90].forEach(function (days) {
+        var w = windows[String(days)] || { rx: 0, tx: 0, total: 0 };
+        panel.querySelector(".tn-total-" + days).textContent = formatData(w.total);
+        panel.querySelector(".tn-rx-" + days).textContent = formatData(w.rx);
+        panel.querySelector(".tn-tx-" + days).textContent = formatData(w.tx);
+      });
+    });
+    Array.prototype.slice.call(holder.children).forEach(function (panel) {
+      if (!seen[panel.dataset.key]) { delete tailnetCharts[panel.dataset.key]; holder.removeChild(panel); }
+    });
   }
 
   function setupUnitChoices() {
@@ -370,12 +459,43 @@
         message.textContent = detail;
         message.hidden = !detail;
       }
+      applyTailnetRows(row, profile);
       var sign = row.querySelector(".node-signin");
-      if (sign) {
+      // A node with tailnet rows shows each sign-in link on its own row.
+      if (sign && !row.querySelector(".tailnet-row")) {
         var url = profile && profile.auth_url;
         sign.hidden = !url;
         var a = sign.querySelector(".node-signin-link");
         if (a && url) a.href = url;
+      }
+    });
+  }
+
+  function applyTailnetRows(card, profile) {
+    var byId = {};
+    ((profile && profile.tailnets) || []).forEach(function (t) { byId[t.id] = t; });
+    card.querySelectorAll(".tailnet-row").forEach(function (row) {
+      var t = byId[row.dataset.tailnetId];
+      var on = row.dataset.enabled !== "0";
+      var text = t ? (STATE_TEXT[t.state] || t.state || "Starting") : (on ? "Starting" : "Off");
+      if (t && !t.on) text = "Off";
+      var chip = row.querySelector(".tn-chip");
+      if (chip) {
+        chip.textContent = text;
+        chip.className = "chip tn-chip" + (t && t.up ? " ok" : (t && t.state === "error" ? " error" : (t && t.state === "pending" ? " available" : "")));
+      }
+      var ip = row.querySelector(".tn-ip");
+      if (ip) ip.textContent = (t && t.ip) || "";
+      var sign = row.querySelector(".tn-signin");
+      if (sign) {
+        var url = t && t.auth_url;
+        sign.hidden = !url;
+        if (url) sign.href = url;
+      }
+      var err = row.querySelector(".tn-error");
+      if (err && !err.dataset.local) {
+        err.textContent = (t && t.error) || "";
+        err.hidden = !(t && t.error);
       }
     });
   }
@@ -426,7 +546,10 @@
     if (!Number.isSafeInteger(interval) || interval < 1 || interval > 2147483) interval = 2;
     setInterval(function () { if (!document.hidden) refreshStatus(); }, interval * 1000);
     document.addEventListener("visibilitychange", function () { if (!document.hidden) refreshStatus(); });
-    window.addEventListener("hashchange", function () { if (chart) setTimeout(chart.resize, 0); });
+    window.addEventListener("hashchange", function () {
+      if (chart) setTimeout(chart.resize, 0);
+      Object.keys(tailnetCharts).forEach(function (key) { setTimeout(tailnetCharts[key].resize, 0); });
+    });
   }
 
   function initTabs() {
@@ -933,7 +1056,7 @@
   }
 
   // ---- exit nodes: switch on/off and the add flow -------------------------------
-  var addState = { id: null, name: "", poll: null, cancelled: false };
+  var addState = { id: null, name: "", poll: null, cancelled: false, tailnet: null, created: false };
 
   function addFlowActive() { return !!addState.id; }
 
@@ -975,9 +1098,11 @@
   }
 
   function showAddStep(n) {
-    document.querySelectorAll("[data-add-step]").forEach(function (el) { el.hidden = el.dataset.addStep !== String(n); });
+    var stepKey = String(n);
+    document.querySelectorAll("[data-add-step]").forEach(function (el) { el.hidden = el.dataset.addStep !== stepKey; });
     document.querySelectorAll("[data-pill]").forEach(function (el) {
       var p = Number(el.dataset.pill);
+      n = parseInt(n, 10);
       el.classList.toggle("active", p === n);
       el.classList.toggle("done", p < n);
     });
@@ -989,19 +1114,21 @@
 
   function resetAddFlow() {
     stopAddPolling();
-    addState = { id: null, name: "", poll: null, cancelled: false };
+    addState = { id: null, name: "", poll: null, cancelled: false, tailnet: null, tailnetName: "", created: false };
     var panel = document.getElementById("add-node");
     if (panel) panel.hidden = true;
-    ["new-node-name", "new-node-user", "new-node-pass", "signin-authkey"].forEach(function (id) {
+    ["new-node-name", "new-node-user", "new-node-pass", "signin-authkey", "new-tailnet-name", "new-tailnet-key"].forEach(function (id) {
       var el = document.getElementById(id); if (el) el.value = "";
     });
     var file = document.getElementById("new-node-file"); if (file) file.value = "";
     var label = document.querySelector("#new-node-drop .dz-label");
     if (label) label.textContent = "Drop a .conf or .ovpn file here, or click to choose one";
     var creds = document.getElementById("new-node-creds"); if (creds) creds.hidden = true;
-    ["add-error", "signin-error"].forEach(function (id) { var el = document.getElementById(id); if (el) el.hidden = true; });
+    ["add-error", "signin-error", "add-tn-error"].forEach(function (id) { var el = document.getElementById(id); if (el) el.hidden = true; });
     var options = document.getElementById("signin-options"); if (options) options.hidden = true;
     var wait = document.getElementById("signin-wait"); if (wait) wait.hidden = false;
+    setText("pill-1-label", "VPN file");
+    setText("signin-cancel", "Cancel and remove this node");
     showAddStep(1);
   }
 
@@ -1010,6 +1137,13 @@
     if (!el) return;
     el.textContent = message;
     el.hidden = !message;
+  }
+
+  // API path of whatever the add flow is working on: the node, or one of its tailnets.
+  function nodeApi(suffix) {
+    var base = "/api/nodes/" + encodeURIComponent(addState.id);
+    if (addState.tailnet) base += "/tailnets/" + encodeURIComponent(addState.tailnet);
+    return base + suffix;
   }
 
   function watchNode() {
@@ -1021,14 +1155,22 @@
         .then(function (res) { return res.json(); })
         .then(function (data) {
           var node = (data.profiles || []).filter(function (p) { return p.id === addState.id; })[0];
+          if (node && addState.tailnet) {
+            // Follow only the tailnet being added; the node and its other tailnets are already running.
+            var tn = (node.tailnets || []).filter(function (t) { return t.id === addState.tailnet; })[0];
+            node = tn ? {
+              connected: !!tn.up, state: tn.state, error: tn.error, auth_url: tn.auth_url, tailscale_ip: tn.ip
+            } : null;
+          }
           if (!node) {
             if (Date.now() - started > 90000) showError("signin-error", "The bridge has not picked up this exit node. Check that the bridge container is running, then try again.");
             return;
           }
           if (node.connected) {
             stopAddPolling();
-            setText("done-node-name", addState.name);
+            setText("done-node-name", addState.tailnet ? addState.name + " (" + addState.tailnetName + ")" : addState.name);
             setText("done-node-ip", node.tailscale_ip || "");
+            setText("done-title", addState.tailnet ? "Tailnet connected" : "Exit node connected");
             showAddStep(3);
             return;
           }
@@ -1050,7 +1192,7 @@
               var link = document.getElementById("signin-link");
               if (link) link.href = node.auth_url;
               var qr = document.getElementById("signin-qr");
-              if (qr) qr.src = "/api/nodes/" + encodeURIComponent(addState.id) + "/qr.svg?u=" + Date.now();
+              if (qr) qr.src = nodeApi("/qr.svg") + "?u=" + Date.now();
             }
           } else if (node.state === "starting" || node.state === "new") {
             setText("signin-wait-text", "Connecting to the VPN\u2026");
@@ -1129,6 +1271,7 @@
         });
       }).then(function (node) {
         addState.id = node.id;
+        addState.created = true;
         addState.name = node.name;
         setText("signin-node-name", node.name);
         setText("signin-wait-text", "Connecting to the VPN\u2026");
@@ -1141,9 +1284,17 @@
 
     document.querySelectorAll("[data-add-cancel]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        var id = addState.id;
+        var id = addState.id, tailnet = addState.tailnet, created = addState.created;
         resetAddFlow();
-        if (id) removeNodeQuietly(id).then(function () { window.location.reload(); });
+        if (id && tailnet) {
+          // Only the tailnet that was being added goes; the node keeps running.
+          fetch("/api/nodes/" + encodeURIComponent(id) + "/tailnets/" + encodeURIComponent(tailnet), {
+            method: "DELETE", credentials: "same-origin", headers: { "X-CSRF-Token": csrfToken() }
+          }).then(function () { window.location.reload(); });
+        } else if (id && created) {
+          // Only a node this wizard just created may be removed by Cancel.
+          removeNodeQuietly(id).then(function () { window.location.reload(); });
+        }
       });
     });
 
@@ -1154,7 +1305,7 @@
       send.disabled = true;
       // The key is saved with the node; that restarts only this node, which then
       // signs in by itself without any link.
-      postJson("/api/nodes/" + encodeURIComponent(addState.id) + "/authkey", { authkey: key })
+      postJson(nodeApi("/authkey"), { authkey: key })
         .then(function () {
           showError("signin-error", "");
           var options = document.getElementById("signin-options"); if (options) options.hidden = true;
@@ -1167,6 +1318,129 @@
 
     var finish = document.getElementById("add-finish");
     if (finish) finish.addEventListener("click", function () { window.location.reload(); });
+
+    // ---- another tailnet on a node that already exists ---------------------------
+    function openTailnetFlow(nodeId, nodeName) {
+      resetAddFlow();
+      addState.id = nodeId;
+      addState.name = nodeName;
+      addState.tailnet = null;
+      setText("add-tn-node", nodeName);
+      setText("pill-1-label", "Tailnet");
+      panel.hidden = false;
+      showAddStep("1t");
+      var name = document.getElementById("new-tailnet-name"); if (name) name.focus();
+      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    document.addEventListener("click", function (event) {
+      var button = event.target.closest && event.target.closest("[data-add-tailnet]");
+      if (button) openTailnetFlow(button.dataset.addTailnet, button.dataset.nodeName || button.dataset.addTailnet);
+    });
+
+    var another = document.getElementById("add-another");
+    if (another) another.addEventListener("click", function () { openTailnetFlow(addState.id, addState.name); });
+
+    var tnContinue = document.getElementById("add-tn-continue");
+    if (tnContinue) tnContinue.addEventListener("click", function () {
+      var name = document.getElementById("new-tailnet-name").value.trim();
+      var key = document.getElementById("new-tailnet-key").value.trim();
+      if (!name) { showError("add-tn-error", "Give the tailnet a name."); return; }
+      showError("add-tn-error", "");
+      tnContinue.disabled = true;
+      var label = tnContinue.textContent;
+      tnContinue.textContent = "Adding\u2026";
+      postJson("/api/nodes/" + encodeURIComponent(addState.id) + "/tailnets", { name: name, authkey: key })
+        .then(function (tailnet) {
+          addState.tailnet = tailnet.id;
+          addState.tailnetName = tailnet.name;
+          setText("signin-node-name", addState.name + " on " + tailnet.name);
+          setText("signin-wait-text", key ? "Signing in with your key\u2026" : "Starting the tailnet\u2026");
+          setText("signin-cancel", "Cancel and remove this tailnet");
+          showAddStep(2);
+          watchNode();
+        })
+        .catch(function (error) { showError("add-tn-error", error.message); })
+        .then(function () { tnContinue.disabled = false; tnContinue.textContent = label; });
+    });
+  }
+
+  // ---- switches, rename and remove for each tailnet ---------------------------------
+  function tailnetUrl(row, suffix) {
+    var card = row.closest("[data-node-id]");
+    return "/api/nodes/" + encodeURIComponent(card.dataset.nodeId) + "/tailnets/" + encodeURIComponent(row.dataset.tailnetId) + (suffix || "");
+  }
+
+  function tailnetError(row, text) {
+    var box = row.querySelector(".tn-error");
+    if (!box) return;
+    box.textContent = text || "";
+    box.hidden = !text;
+    box.dataset.local = text ? "1" : "";
+  }
+
+  function initTailnetSwitches() {
+    document.addEventListener("change", function (event) {
+      var input = event.target;
+      if (!input.classList || !input.classList.contains("tn-toggle")) return;
+      var row = input.closest(".tailnet-row");
+      if (!row) return;
+      var wanted = input.checked;
+      var name = row.querySelector(".tn-name").textContent;
+      var chip = row.querySelector(".tn-chip");
+      input.disabled = true;
+      tailnetError(row, "");
+      if (chip) { chip.textContent = wanted ? "Starting" : "Switching off"; chip.className = "chip tn-chip"; }
+      var slow = setTimeout(function () {
+        input.disabled = false;
+        input.checked = !wanted;
+        row.dataset.enabled = wanted ? "0" : "1";
+        tailnetError(row, "The bridge did not answer. Try again.");
+      }, 30000);
+      postJson(tailnetUrl(row, "/enabled"), { enabled: wanted })
+        .then(function () {
+          clearTimeout(slow);
+          row.dataset.enabled = wanted ? "1" : "0";
+          toast("tn-" + row.dataset.tailnetId, {
+            title: wanted ? "Switching on " + name : "Switching off " + name,
+            text: wanted ? "It will be back in a few seconds." : "Its devices lose this exit node. The other tailnets are not touched."
+          });
+          setTimeout(function () { dismissToast("tn-" + row.dataset.tailnetId); }, 4000);
+          setTimeout(refreshStatus, 1500);
+        })
+        .catch(function (error) {
+          clearTimeout(slow);
+          input.checked = !wanted;
+          tailnetError(row, error.message);
+        })
+        .then(function () { input.disabled = false; });
+    });
+
+    document.addEventListener("click", function (event) {
+      var rename = event.target.closest && event.target.closest(".tn-rename");
+      var remove = event.target.closest && event.target.closest(".tn-remove");
+      var row = event.target.closest && event.target.closest(".tailnet-row");
+      if (!row) return;
+      if (rename) {
+        var current = row.querySelector(".tn-name").textContent;
+        var value = window.prompt("Name of this tailnet", current);
+        if (value === null || !value.trim() || value.trim() === current) return;
+        rename.disabled = true;
+        postJson(tailnetUrl(row, "/rename"), { name: value.trim() })
+          .then(function () { row.querySelector(".tn-name").textContent = value.trim(); tailnetError(row, ""); refreshTraffic(); })
+          .catch(function (error) { tailnetError(row, error.message); })
+          .then(function () { rename.disabled = false; });
+      }
+      if (remove) {
+        if (!window.confirm("Remove this tailnet? Its devices lose this exit node and its Tailscale sign-in on the bridge is deleted.")) return;
+        remove.disabled = true;
+        remove.textContent = "Removing\u2026";
+        fetch(tailnetUrl(row), { method: "DELETE", credentials: "same-origin", headers: { "X-CSRF-Token": csrfToken() } })
+          .then(function (res) { return res.json().catch(function () { return {}; }).then(function (data) { if (!res.ok) throw new Error(data.error || "Could not remove it."); }); })
+          .then(function () { row.parentNode.removeChild(row); refreshTraffic(); })
+          .catch(function (error) { remove.disabled = false; remove.textContent = "Remove"; tailnetError(row, error.message); });
+      }
+    });
   }
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -1179,6 +1453,7 @@
     initWizard();
     initUpdater();
     initNodeSwitches();
+    initTailnetSwitches();
     initAddNode();
   });
 })();

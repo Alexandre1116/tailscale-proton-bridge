@@ -55,6 +55,14 @@
     </div>
   </div>
 
+  <div class="card" id="tailnet-usage" data-tailnets-url="{{ url_for('api_traffic') }}" hidden>
+    <div class="card-head">
+      <h2>Tailnets</h2>
+      <span class="muted small">Each tailnet counted on its own, downloads plus uploads</span>
+    </div>
+    <div class="tailnet-panels" id="tailnet-panels"></div>
+  </div>
+
   {% if profiles %}
   <div class="card" id="profile-runtime-panel">
     <div class="card-head"><h2>Exit nodes</h2><a class="btn small" href="#exit-nodes">Manage</a></div>
@@ -86,7 +94,7 @@
 
   <div class="card add-node" id="add-node" hidden>
     <div class="steps-rail" aria-hidden="true">
-      <span class="step-pill active" data-pill="1"><b>1</b> VPN file</span>
+      <span class="step-pill active" data-pill="1"><b>1</b> <span id="pill-1-label">VPN file</span></span>
       <span class="step-pill" data-pill="2"><b>2</b> Sign in to Tailscale</span>
       <span class="step-pill" data-pill="3"><b>3</b> Done</span>
     </div>
@@ -109,6 +117,22 @@
       <p class="form-error" id="add-error" role="alert" hidden></p>
       <div class="actions">
         <button type="button" class="btn primary" id="add-continue">Continue</button>
+        <button type="button" class="btn subtle" data-add-cancel>Cancel</button>
+      </div>
+    </div>
+
+    <div class="add-step" data-add-step="1t" hidden>
+      <h2>Add another tailnet</h2>
+      <p class="muted">It will use the same VPN as <strong id="add-tn-node"></strong>. Devices on the other tailnet can pick this node as their exit node, and the two tailnets can never reach each other.</p>
+      <label for="new-tailnet-name">Name of the tailnet</label>
+      <input id="new-tailnet-name" type="text" maxlength="60" placeholder="Friends, Work, Family..." autocomplete="off">
+      <p class="hint">Only used on this page, to tell the tailnets apart.</p>
+      <label for="new-tailnet-key">Auth key <span class="hint">optional</span></label>
+      <input id="new-tailnet-key" type="password" placeholder="tskey-auth-..." autocomplete="new-password">
+      <p class="hint">Leave it empty to sign in with a link or a QR code on the next step. The key must come from the tailnet you are adding.</p>
+      <p class="form-error" id="add-tn-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn primary" id="add-tn-continue">Continue</button>
         <button type="button" class="btn subtle" data-add-cancel>Cancel</button>
       </div>
     </div>
@@ -136,17 +160,17 @@
       </div>
       <p class="form-error" id="signin-error" role="alert" hidden></p>
       <div class="actions">
-        <button type="button" class="btn subtle" data-add-cancel>Cancel and remove this node</button>
+        <button type="button" class="btn subtle" data-add-cancel id="signin-cancel">Cancel and remove this node</button>
       </div>
     </div>
 
     <div class="add-step" data-add-step="3" hidden>
-      <h2>Exit node connected</h2>
+      <h2 id="done-title">Exit node connected</h2>
       <p class="muted"><strong id="done-node-name"></strong> is online as <span class="mono" id="done-node-ip"></span>.</p>
       <div class="notice">
-        <strong>One last thing in Tailscale.</strong> Open the <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener">Machines page</a>, find this node, choose Edit route settings and tick <em>Use as exit node</em>. After that, any device on your tailnet can pick it as its exit node.
+        <strong>One last thing in Tailscale.</strong> Open the <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener">Machines page</a> of that tailnet, find this node, choose Edit route settings and tick <em>Use as exit node</em>. After that, any device on the tailnet can pick it as its exit node.
       </div>
-      <div class="actions"><button type="button" class="btn primary" id="add-finish">Done</button></div>
+      <div class="actions"><button type="button" class="btn primary" id="add-finish">Done</button><button type="button" class="btn" id="add-another">Add another tailnet</button></div>
     </div>
   </div>
 
@@ -166,6 +190,32 @@
           <input type="checkbox" class="node-toggle" {% if profile.enabled %}checked{% endif %} aria-label="Switch {{ profile.name }} on or off">
           <span class="slider"></span>
         </label>
+      </div>
+      <div class="tailnet-list">
+        {% for tailnet in profile.tailnets %}
+        <div class="tailnet-row" data-tailnet-id="{{ tailnet.id }}" data-enabled="{{ '1' if tailnet.enabled else '0' }}">
+          <div class="tn-title">
+            <strong class="tn-name">{{ tailnet.name }}</strong>
+            <span class="muted mono small">{{ tailnet.hostname }}</span>
+          </div>
+          <span class="chip tn-chip">{{ tailnet.status.state or ('Off' if not tailnet.enabled else 'Starting') }}</span>
+          <span class="mono small muted tn-ip">{{ tailnet.status.ip or '' }}</span>
+          <div class="tn-actions">
+            <a class="btn small primary tn-signin" href="#" target="_blank" rel="noopener" hidden>Sign in</a>
+            <button type="button" class="btn small subtle tn-rename">Rename</button>
+            {% if not tailnet.primary %}<button type="button" class="btn small subtle tn-remove">Remove</button>{% endif %}
+            <label class="switch" title="Switch this tailnet on or off">
+              <input type="checkbox" class="tn-toggle" {% if tailnet.enabled %}checked{% endif %} aria-label="Switch tailnet {{ tailnet.name }} on or off">
+              <span class="slider"></span>
+            </label>
+          </div>
+          <p class="tn-error small" hidden></p>
+        </div>
+        {% endfor %}
+        <div class="tailnet-add">
+          <button type="button" class="btn small" data-add-tailnet="{{ profile.id }}" data-node-name="{{ profile.name }}">Add another tailnet</button>
+          <span class="muted small">Another Tailscale network that uses this same VPN.</span>
+        </div>
       </div>
       <p class="node-message small" hidden></p>
       <div class="node-signin" hidden>
@@ -259,7 +309,7 @@
   <div class="page-head">
     <div>
       <h1>Settings</h1>
-      <p class="muted">Single-exit-node configuration. When profiles exist under Exit nodes, the VPN section here is ignored. Restart the bridge after saving.</p>
+      <p class="muted">How you reach this Web UI and how it shows data. VPN files and tailnets are managed under Exit nodes.</p>
     </div>
   </div>
 
@@ -302,6 +352,11 @@
   <form id="configuration-form" method="post" action="{{ url_for('save') }}" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
+    {% if profiles|selectattr('legacy')|list or files_present.wireguard or files_present.openvpn_conf or env.VPN_USER or env.TS_HOSTNAME or secrets_set.TS_AUTHKEY or secrets_set.VPN_PASSWORD %}
+    <div class="card">
+      <div class="card-head"><h2>Original exit node</h2></div>
+      <p class="muted small">This exit node comes from the <code>.env</code> file and the <code>vpn</code> folder. Changes here need the bridge restarted (<code>docker compose up -d --build vpn-tailscale-bridge</code>). New exit nodes are added under Exit nodes.</p>
+    </div>
     <div class="card">
       <div class="card-head"><h2>VPN</h2></div>
       <p class="muted small">Works with any provider that gives you a WireGuard <code>.conf</code> or an OpenVPN <code>.ovpn</code> file.</p>
@@ -343,6 +398,8 @@
       <input type="password" name="ts_authkey" autocomplete="new-password" placeholder="{{ 'tskey-auth-••••••••' if secrets_set.TS_AUTHKEY else 'tskey-auth-...' }}">
     </div>
 
+    {% endif %}
+
     <div class="card">
       <div class="card-head"><h2>Web UI</h2></div>
       <div class="grid2">
@@ -371,15 +428,14 @@
     </div>
 
     <div class="actions form-actions">
-      <button type="submit" class="btn primary">Save configuration</button>
-      <a class="btn" href="{{ url_for('wizard') }}">Run setup wizard again</a>
+      <button type="submit" class="btn primary">Save settings</button>
     </div>
   </form>
 
   <div class="card callout">
     <h2>Apply changes</h2>
-    <p class="muted small">Saving updates <code>.env</code> and <code>./vpn</code> only. The bridge and Web UI read them at start. Run this on the host:</p>
-    <pre class="code">docker compose up -d --build vpn-tailscale-bridge webui</pre>
+    <p class="muted small">Web UI changes are read when it starts. Run this on the host:</p>
+    <pre class="code">docker compose up -d webui</pre>
   </div>
 </section>
 
