@@ -50,13 +50,13 @@
 
 <h2>Several exit nodes</h2>
 <p>Each exit node has its own VPN file, Tailscale identity, hostname, VPN interface and routing table. They appear in Tailscale as separate exit nodes, so choosing a location is choosing a device in the Tailscale app. Each one counts toward your tailnet's device limit.</p>
-<p>Nodes live under <code>./vpn/profiles/&lt;id&gt;/</code>. Turning one off in the Web UI stops its tunnel and its Tailscale device without deleting anything.</p>
+<p>All nodes run inside the one bridge container. What is separate is each node's Tailscale device and VPN tunnel, so one tunnel failing restarts only that node. Nodes live under <code>./vpn/profiles/&lt;id&gt;/</code>. Turning one off in the Web UI stops its tunnel and its Tailscale device without deleting anything.</p>
 
 <h2>Staying safe when the VPN drops</h2>
 <ul>
 <li><b>Forwarding kill switch.</b> The default forward policy is <code>DROP</code>. Packets are only forwarded through the VPN interface, so a dead tunnel does not leak traffic through your home connection. IPv6 forwarding is dropped too.</li>
 <li><b>Auto-healing.</b> Every 30 seconds the bridge makes a real HTTPS request through each tunnel. After 3 failures in a row it restarts that node. Docker restarts the container if the main process exits.</li>
-<li><b>DNS fallbacks.</b> If the tunnel's DNS stops answering, the bridge's own lookups fall back to <code>1.1.1.1</code> and <code>9.9.9.9</code>, through the tunnel. Set <code>DNS_FALLBACK_SERVERS</code> to change or disable them.</li>
+<li><b>Probes through each tunnel.</b> Health checks go out through each node's own VPN interface and try several URLs before counting a failure, so one dead endpoint does not restart a node.</li>
 <li><b>Least privilege.</b> The bridge needs <code>NET_ADMIN</code>, <code>NET_RAW</code> and <code>/dev/net/tun</code>. It does not need <code>privileged: true</code>.</li>
 </ul>
 <div class="note">Test the VPN-down behaviour on your own setup before relying on it for sensitive traffic, and check DNS and IPv6 on the client you use.</div>

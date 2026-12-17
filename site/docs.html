@@ -43,7 +43,7 @@
 <li>Nodes are stored under <code>./vpn/profiles/&lt;id&gt;/</code>.</li>
 <li>Each node is a separate Tailscale device and counts toward the tailnet's device limit.</li>
 <li>Multi-node mode is on by default. Set <code>MULTI_PROFILE_ENABLED=0</code> to use the single-node setup from <code>./vpn/wireguard</code>, <code>./vpn/openvpn</code> and <code>.env</code>.</li>
-<li>When at least one node exists, the single-node files and VPN values in <code>.env</code> are ignored.</li>
+<li>If you installed before v1.0 or set up a VPN file in <code>./vpn/wireguard</code> or <code>./vpn/openvpn</code>, that original node keeps running as <code>main</code>, with the same Tailscale identity and hostname, alongside any nodes you add. To stop it, switch <code>main</code> off in <b>Exit nodes</b>, or remove those files.</li>
 </ul>
 
 <h2 id="env">Settings in .env</h2>
@@ -58,8 +58,9 @@
 <tr><td><code>VPN_CHECK_INTERVAL</code></td><td><code>30</code></td><td>Seconds between tunnel health checks.</td></tr>
 <tr><td><code>VPN_FAILURE_THRESHOLD</code></td><td><code>3</code></td><td>Consecutive failures before a node restarts.</td></tr>
 <tr><td><code>VPN_HEALTHCHECK_URL</code></td><td><code>https://api.ipify.org</code></td><td>URL fetched through the tunnel. <code>VPN_HEALTHCHECK_URLS</code> replaces the whole list.</td></tr>
-<tr><td><code>DNS_FALLBACK_SERVERS</code></td><td><code>1.1.1.1 9.9.9.9</code></td><td>Used for the bridge's own lookups when the tunnel DNS is down. Empty disables them.</td></tr>
+<tr><td><code>DNS_FALLBACK_SERVERS</code></td><td><code>1.1.1.1 9.9.9.9</code></td><td>Single-node mode only (<code>MULTI_PROFILE_ENABLED=0</code>). Used for the bridge's own lookups when the tunnel DNS is down. Empty disables them. It has no effect in the default multi-node mode.</td></tr>
 <tr><td><code>WEBUI_PORT</code></td><td><code>8080</code></td><td>Host port of the Web UI.</td></tr>
+<tr><td><code>UPDATE_HOST_PROJECT_PATH</code></td><td>empty</td><td>Absolute path of the project on the Docker host. Required for updates. See <a href="#updates">Updates</a>.</td></tr>
 <tr><td><code>BRIDGE_SECURITY_OPT</code></td><td>empty</td><td>Extra <code>security_opt</code> for the bridge, for example <code>apparmor=unconfined</code> in Docker-in-LXC.</td></tr>
 </table>
 
