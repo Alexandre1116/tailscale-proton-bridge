@@ -77,4 +77,6 @@ Do not report a vulnerability in a public issue. Use [private vulnerability repo
 
 ## License
 
+Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 By contributing you agree that your work is released under the [MIT License](LICENSE).
