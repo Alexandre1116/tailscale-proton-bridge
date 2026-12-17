@@ -75,6 +75,10 @@ Do not edit `docker-compose.yml` for local needs. Local edits block the updater.
 
 Do not report a vulnerability in a public issue. Use [private vulnerability reporting](https://github.com/Alexandre1116/tailscale-vpn-bridge/security/advisories/new) on GitHub.
 
+## Code of conduct
+
+Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## License
 
 By contributing you agree that your work is released under the [MIT License](LICENSE).
