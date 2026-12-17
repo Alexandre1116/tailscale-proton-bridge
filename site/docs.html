@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Documentation | Tailscale VPN Bridge</title>
+<meta name="description" content="Settings, Web UI, exit nodes, HTTPS, secrets, updates, compatibility and troubleshooting.">
+<meta property="og:title" content="Documentation | Tailscale VPN Bridge">
+<meta property="og:description" content="Settings, Web UI, exit nodes, HTTPS, secrets, updates, compatibility and troubleshooting.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://alexandre1116.github.io/tailscale-vpn-bridge/media/social-preview.png">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="media/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top"><div class="bar">
+<a class="brand" href="index.html"><img src="media/logo.svg" alt="" width="30" height="30">Tailscale VPN Bridge</a>
+<nav class="main" aria-label="Main"><a href="index.html">Home</a><a href="how-it-works.html">How it works</a><a href="install.html">Install</a><a href="docs.html" aria-current="page">Documentation</a><a href="https://github.com/Alexandre1116/tailscale-vpn-bridge">GitHub</a></nav>
+</div></header>
+<main id="content">
+
+<h1 style="text-align:left">Documentation</h1>
+<ul class="toc">
+<li><a href="#web-ui">Web UI</a></li><li><a href="#exit-nodes">Exit nodes</a></li><li><a href="#env">Settings in .env</a></li><li><a href="#access">Web UI access and HTTPS</a></li><li><a href="#secrets">Secrets</a></li><li><a href="#updates">Updates</a></li><li><a href="#upgrading">Upgrading from v0.2.x</a></li><li><a href="#compat">Compatibility</a></li><li><a href="#troubleshooting">Troubleshooting</a></li>
+</ul>
+
+<h2 id="web-ui">Web UI</h2>
+<p>The dashboard listens on <code>http://&lt;host-ip&gt;:8080</code> (change <code>WEBUI_PORT</code> in <code>.env</code>). Sign in with <code>WEBUI_USERNAME</code> and <code>WEBUI_PASSWORD</code>. Scripts can use HTTP Basic auth against the <code>/api/</code> endpoints.</p>
+<ul>
+<li><b>Overview:</b> status of each exit node, live traffic and the number of devices using the node.</li>
+<li><b>Exit nodes:</b> add, switch on or off, inspect and remove nodes.</li>
+<li><b>Settings:</b> the VPN file and Tailscale details of the original single node, display units (speed and data, saved in your browser), and the Web UI's own sign-in and access options.</li>
+<li><b>Updates:</b> the latest release, one-click install and the daily schedule.</li>
+</ul>
+<p>The Web UI does not have access to the Docker socket, so changes to <code>.env</code> need you to recreate the services:</p>
+<pre><code>docker compose up -d --build vpn-tailscale-bridge webui</code></pre>
+
+<h2 id="exit-nodes">Exit nodes</h2>
+<p>Use <b>Add exit node</b> under <b>Exit nodes</b>. Give it a name, upload a WireGuard or OpenVPN file, and sign in to Tailscale with the link shown or a reusable auth key. Each node gets its own hostname, VPN interface and routing table, and appears in Tailscale as a separate exit node.</p>
+<ul>
+<li>Nodes are stored under <code>./vpn/profiles/&lt;id&gt;/</code>.</li>
+<li>Each node is a separate Tailscale device and counts toward the tailnet's device limit.</li>
+<li>Multi-node mode is on by default. Set <code>MULTI_PROFILE_ENABLED=0</code> to use the single-node setup from <code>./vpn/wireguard</code>, <code>./vpn/openvpn</code> and <code>.env</code>.</li>
+<li>When at least one node exists, the single-node files and VPN values in <code>.env</code> are ignored.</li>
+</ul>
+
+<h2 id="env">Settings in .env</h2>
+<table>
+<tr><th>Variable</th><th>Default</th><th>What it does</th></tr>
+<tr><td><code>VPN_TYPE</code></td><td><code>auto</code></td><td><code>auto</code>, <code>wireguard</code> or <code>openvpn</code>. Auto picks whichever file is present.</td></tr>
+<tr><td><code>TS_AUTHKEY</code></td><td>empty</td><td>Reusable, pre-authorized Tailscale key. Empty means sign in with the link in the logs and Web UI.</td></tr>
+<tr><td><code>TS_HOSTNAME</code></td><td><code>tailscale-vpn-bridge</code></td><td>Device name on your tailnet.</td></tr>
+<tr><td><code>TS_PORT</code></td><td><code>41641</code></td><td>UDP port of tailscaled.</td></tr>
+<tr><td><code>TS_DIRECT_UNDERLAY</code></td><td><code>1</code></td><td>Lets that UDP port leave through the local network for direct connections. <code>0</code> keeps everything in the tunnel.</td></tr>
+<tr><td><code>VPN_USER</code>, <code>VPN_PASSWORD</code></td><td>empty</td><td>OpenVPN service credentials, if your <code>.ovpn</code> does not include them. These often differ from your account login.</td></tr>
+<tr><td><code>VPN_CHECK_INTERVAL</code></td><td><code>30</code></td><td>Seconds between tunnel health checks.</td></tr>
+<tr><td><code>VPN_FAILURE_THRESHOLD</code></td><td><code>3</code></td><td>Consecutive failures before a node restarts.</td></tr>
+<tr><td><code>VPN_HEALTHCHECK_URL</code></td><td><code>https://api.ipify.org</code></td><td>URL fetched through the tunnel. <code>VPN_HEALTHCHECK_URLS</code> replaces the whole list.</td></tr>
+<tr><td><code>DNS_FALLBACK_SERVERS</code></td><td><code>1.1.1.1 9.9.9.9</code></td><td>Used for the bridge's own lookups when the tunnel DNS is down. Empty disables them.</td></tr>
+<tr><td><code>WEBUI_PORT</code></td><td><code>8080</code></td><td>Host port of the Web UI.</td></tr>
+<tr><td><code>BRIDGE_SECURITY_OPT</code></td><td>empty</td><td>Extra <code>security_opt</code> for the bridge, for example <code>apparmor=unconfined</code> in Docker-in-LXC.</td></tr>
+</table>
+
+<h2 id="access">Web UI access and HTTPS</h2>
+<pre><code>WEBUI_PROTOCOL=http
+WEBUI_ACCESS_MODE=all
+WEBUI_BIND_ADDRESS=0.0.0.0</code></pre>
+<ul>
+<li><b>HTTPS:</b> put <code>fullchain.pem</code> and <code>privkey.pem</code> in <code>webui/certs/</code>, readable by UID 1000, and set <code>WEBUI_PROTOCOL=https</code>. The certificate must match the name or IP you use in the browser.</li>
+<li><b>Tailnet only:</b> set <code>WEBUI_ACCESS_MODE=tailnet</code> and <code>WEBUI_BIND_ADDRESS</code> to the host's Tailscale IPv4 address. Binding to that address is the stronger restriction.</li>
+</ul>
+<div class="note">The Web UI writes VPN credentials and <code>.env</code>. Never publish its port directly to the internet.</div>
+
+<h2 id="secrets">Secrets</h2>
+<p>Instead of putting values in <code>.env</code>, create files under <code>secrets/</code> and point to them:</p>
+<pre><code>TS_AUTHKEY_FILE=/run/secrets/ts_authkey
+VPN_USER_FILE=/run/secrets/vpn_user
+VPN_PASSWORD_FILE=/run/secrets/vpn_password
+WEBUI_PASSWORD_FILE=/run/secrets/webui_password</code></pre>
+<p>The bridge runs as root in its container and can read its files. The Web UI runs as UID 1000, so <code>webui_password</code> must be readable by that UID. Never commit the contents of <code>secrets/</code>.</p>
+
+<h2 id="updates">Updates</h2>
+<p>The updater reads the latest stable GitHub release, shows an alert when there is one, and installs it with one click. You can also enable a daily automatic check at a local time. Configure it in <code>.env</code>:</p>
+<pre><code>APP_VERSION=v1.1.0
+AUTO_UPDATE_ENABLED=0
+AUTO_UPDATE_HOUR=03:00
+UPDATE_HOST_PROJECT_PATH=/absolute/path/to/tailscale-vpn-bridge</code></pre>
+<ul>
+<li>Set <code>UPDATE_HOST_PROJECT_PATH</code> to the project's absolute path on the host. The updater refuses to run if it is empty or differs from the mounted path.</li>
+<li>The updater refuses to install over local Git changes. This is why edits to <code>docker-compose.yml</code> are discouraged.</li>
+<li>With automatic updates off, use <b>Check now</b> and <b>Install available update</b> on the Updates tab.</li>
+</ul>
+
+<h2 id="upgrading">Upgrading from v0.2.x</h2>
+<p>v1.0.0 renamed the project from Tailscale Proton Bridge. Existing installs upgrade in place and keep working:</p>
+<ul>
+<li>Your <code>.env</code>, VPN files, credentials, profiles and Tailscale identity are not touched.</li>
+<li><code>protonvpn.conf</code>, <code>protonvpn.ovpn</code>, <code>PROTONVPN_USER</code> and <code>PROTONVPN_PASSWORD</code> (and the <code>*_FILE</code> variants) still work.</li>
+<li>A device without <code>TS_HOSTNAME</code> in <code>.env</code> keeps its current tailnet name.</li>
+<li>The browser login prompt became a sign-in page. The username and password are the same.</li>
+<li>Container names are now <code>tailscale-vpn-bridge</code>, <code>tailscale-vpn-webui</code> and <code>tailscale-vpn-updater</code>. Update monitoring or scripts that use the old names.</li>
+</ul>
+
+<h2 id="compat">Compatibility</h2>
+<table>
+<tr><th>Platform</th><th>Status</th><th>Notes</th></tr>
+<tr><td>Debian or Ubuntu with Docker Engine</td><td>Supported</td><td>Needs <code>/dev/net/tun</code>, IP forwarding and network permissions.</td></tr>
+<tr><td>Synology DSM 7.x with Container Manager</td><td>Supported with validation</td><td>Check <code>/dev/net/tun</code>, the iptables backend and the NAS architecture.</td></tr>
+<tr><td>Raspberry Pi 4/5, 64-bit OS</td><td>Supported</td><td>CI covers <code>arm64</code>. Test OpenVPN speed on your model.</td></tr>
+<tr><td>Docker Desktop on Windows or macOS</td><td>Bridge not supported</td><td>The exit node needs the Linux TUN device and host networking.</td></tr>
+</table>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+<h3>Logs</h3>
+<pre><code>docker compose logs -f</code></pre>
+<h3>The node does not show as an exit node</h3>
+<p>Approve it in the Tailscale admin console (<b>Edit route settings</b>, <b>Use as exit node</b>). It is a one-time step per node.</p>
+<h3>Warnings in a Proxmox LXC</h3>
+<p>These tailscaled warnings need no action inside an LXC: <code>failed to enable src_valid_mark</code> (Compose already sets it), <code>failed to force-set UDP buffer size</code> (affects throughput only) and <code>peerapi ... bind: cannot assign requested address</code> (IPv6 is disabled by design).</p>
+<h3>A node says the VPN stopped responding</h3>
+<p>The tunnel failed the health check three times in a row, so the bridge restarted that node. It normally recovers within about a minute. If it keeps happening, try another server from your provider or raise <code>VPN_FAILURE_THRESHOLD</code>.</p>
+<h3>The updater is paused</h3>
+<p>It pauses when the project folder has local Git changes or an untracked folder. Revert those, or move your settings into <code>.env</code> (for example <code>BRIDGE_SECURITY_OPT</code>).</p>
+<h3>Still stuck?</h3>
+<p>Open an issue on <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/issues">GitHub</a> with the log lines and your platform. Remove keys and passwords first.</p>
+
+<h2>Checks for contributors</h2>
+<pre><code>python -m pip install -r webui/requirements-dev.txt pip-audit
+pytest -q
+shellcheck entrypoint.sh healthcheck.sh webui/entrypoint.sh webui/healthcheck.sh
+pip-audit -r webui/requirements.txt</code></pre>
+
+</main>
+<footer><div><span>Tailscale VPN Bridge is open source under the <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/blob/main/LICENSE">MIT License</a>.</span><span><a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/latest">Releases</a> &middot; <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/issues">Issues</a> &middot; <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge">Source</a></span></div></footer>
+</body>
+</html>

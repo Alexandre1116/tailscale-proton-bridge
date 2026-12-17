@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tailscale VPN Bridge: any VPN as a Tailscale exit node</title>
+<meta name="description" content="Run any WireGuard or OpenVPN file as a Tailscale exit node in Docker, with a Web UI, live traffic and one-click updates.">
+<meta property="og:title" content="Tailscale VPN Bridge: any VPN as a Tailscale exit node">
+<meta property="og:description" content="Run any WireGuard or OpenVPN file as a Tailscale exit node in Docker, with a Web UI, live traffic and one-click updates.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://alexandre1116.github.io/tailscale-vpn-bridge/media/social-preview.png">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="media/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top"><div class="bar">
+<a class="brand" href="index.html"><img src="media/logo.svg" alt="" width="30" height="30">Tailscale VPN Bridge</a>
+<nav class="main" aria-label="Main"><a href="index.html" aria-current="page">Home</a><a href="how-it-works.html">How it works</a><a href="install.html">Install</a><a href="docs.html">Documentation</a><a href="https://github.com/Alexandre1116/tailscale-vpn-bridge">GitHub</a></nav>
+</div></header>
+<main id="content">
+
+<section class="hero">
+<img class="logo" src="media/logo.svg" alt="Tailscale VPN Bridge logo" width="96" height="96">
+<h1>Turn any VPN into a Tailscale exit node</h1>
+<p class="lead">Tailscale VPN Bridge takes a WireGuard <code>.conf</code> or OpenVPN <code>.ovpn</code> file and runs it as an exit node on your tailnet. Pick a country from the Tailscale app on any of your devices and your traffic leaves through your VPN provider.</p>
+<div class="cta"><a class="btn primary" href="install.html">Install it</a><a class="btn" href="how-it-works.html">How it works</a><a class="btn" href="https://github.com/Alexandre1116/tailscale-vpn-bridge">View on GitHub</a></div>
+</section>
+
+<h2>What it does</h2>
+<div class="cards">
+<div class="card"><h3>One container per exit node</h3><p>Each node is its own Tailscale device with its own IP and its own VPN tunnel. Add as many as you like, one per country or server.</p></div>
+<div class="card"><h3>Any provider</h3><p>Works with any WireGuard or OpenVPN file: Proton VPN, Mullvad, NordVPN, IVPN, Windscribe, or your own server.</p></div>
+<div class="card"><h3>A Web UI for everything</h3><p>Guided setup, drag and drop of VPN files, an on/off switch per node, live traffic charts and one-click updates.</p></div>
+<div class="card"><h3>Kill switch</h3><p>Forwarded traffic is dropped unless it uses the VPN interface, and the bridge restarts a node when its tunnel stops responding.</p></div>
+<div class="card"><h3>No privileged mode</h3><p>Runs with <code>NET_ADMIN</code> and <code>NET_RAW</code> plus <code>/dev/net/tun</code>, not <code>privileged: true</code>.</p></div>
+<div class="card"><h3>amd64 and arm64</h3><p>Prebuilt images for PCs, servers, Raspberry Pi 4/5, Synology and Apple Silicon hosts running Linux Docker.</p></div>
+</div>
+
+<h2>See the first setup</h2>
+<p>A two-minute tour on a clean install: sign in, the four-step wizard, your first exit node and the settings. The Web UI follows your system's light or dark setting.</p>
+<div class="shots">
+<figure><a href="media/first-setup-light.mp4"><img src="media/first-setup-light.gif" alt="First setup in light mode" loading="lazy"></a><figcaption>Light mode (click for the video)</figcaption></figure>
+<figure><a href="media/first-setup-dark.mp4"><img src="media/first-setup-dark.gif" alt="First setup in dark mode" loading="lazy"></a><figcaption>Dark mode (click for the video)</figcaption></figure>
+</div>
+
+<h2>How it compares to Gluetun</h2>
+<p><a href="https://github.com/qdm12/gluetun">Gluetun</a> is an excellent VPN client container for putting other containers behind a VPN. This project solves a different problem: it makes the VPN show up as a Tailscale exit node, so your phone or laptop can pick it from the Tailscale app.</p>
+<table>
+<tr><th></th><th>Tailscale VPN Bridge</th><th>Gluetun</th></tr>
+<tr><td>Main use</td><td>Exit nodes for your tailnet</td><td>Put containers behind a VPN</td></tr>
+<tr><td>Tailscale</td><td>Built in, one device per node</td><td>You add and wire it yourself</td></tr>
+<tr><td>VPN config</td><td>Upload your own <code>.conf</code> or <code>.ovpn</code></td><td>Pick a provider and server from a list</td></tr>
+<tr><td>Several nodes</td><td>Yes, each with its own switch</td><td>One container per tunnel</td></tr>
+<tr><td>Web UI</td><td>Setup, live traffic, updates</td><td>Control server (API)</td></tr>
+</table>
+<p>Use Gluetun to route containers through a provider on the same host. Use this project to choose a country from the Tailscale app on any device.</p>
+<div class="cta" style="margin-top:36px"><a class="btn primary" href="install.html">Get started in five minutes</a></div>
+
+</main>
+<footer><div><span>Tailscale VPN Bridge is open source under the <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/blob/main/LICENSE">MIT License</a>.</span><span><a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/latest">Releases</a> &middot; <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/issues">Issues</a> &middot; <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge">Source</a></span></div></footer>
+</body>
+</html>

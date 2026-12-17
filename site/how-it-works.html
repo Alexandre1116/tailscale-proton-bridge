@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How it works | Tailscale VPN Bridge</title>
+<meta name="description" content="How the bridge routes Tailscale traffic through a VPN tunnel, and what protects you when the VPN drops.">
+<meta property="og:title" content="How it works | Tailscale VPN Bridge">
+<meta property="og:description" content="How the bridge routes Tailscale traffic through a VPN tunnel, and what protects you when the VPN drops.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://alexandre1116.github.io/tailscale-vpn-bridge/media/social-preview.png">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="media/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top"><div class="bar">
+<a class="brand" href="index.html"><img src="media/logo.svg" alt="" width="30" height="30">Tailscale VPN Bridge</a>
+<nav class="main" aria-label="Main"><a href="index.html">Home</a><a href="how-it-works.html" aria-current="page">How it works</a><a href="install.html">Install</a><a href="docs.html">Documentation</a><a href="https://github.com/Alexandre1116/tailscale-vpn-bridge">GitHub</a></nav>
+</div></header>
+<main id="content">
+
+<h1 style="text-align:left">How it works</h1>
+<p class="lead" style="margin-left:0">A short tour of what happens between your phone and the internet.</p>
+
+<h2>The path of a packet</h2>
+<div class="flow" role="img" aria-label="Your device, Tailscale, the bridge container, the VPN tunnel, the VPN server, the internet">
+<div class="n"><b>Your device</b>Tailscale app, exit node selected</div><div class="a" aria-hidden="true">&rarr;</div>
+<div class="n me"><b>Bridge container</b>Tailscale device with its own IP</div><div class="a" aria-hidden="true">&rarr;</div>
+<div class="n me"><b>VPN tunnel</b>WireGuard or OpenVPN, NAT and kill switch</div><div class="a" aria-hidden="true">&rarr;</div>
+<div class="n"><b>VPN server</b>Your provider</div><div class="a" aria-hidden="true">&rarr;</div>
+<div class="n"><b>Internet</b>Sees the VPN's public IP</div>
+</div>
+<ol>
+<li>Your device sends traffic over the normal encrypted Tailscale mesh to the bridge, which advertises itself as an exit node.</li>
+<li>Inside the container, forwarded packets are NATed onto the VPN interface (<code>vpn0</code>, <code>vpn1</code>, and so on).</li>
+<li>The VPN provider sends them out. Websites see the VPN server's address, not your home IP.</li>
+</ol>
+
+<h2>The parts</h2>
+<table>
+<tr><th>Service</th><th>Job</th></tr>
+<tr><td><code>vpn-tailscale-bridge</code></td><td>Runs the VPN tunnels and one <code>tailscaled</code> per exit node. Sets up routing, NAT, the kill switch and health checks.</td></tr>
+<tr><td><code>webui</code></td><td>The dashboard: setup wizard, exit nodes, live traffic, settings and updates. It never touches the Docker socket.</td></tr>
+<tr><td><code>webui-tailscale</code></td><td>Optional. Puts the Web UI on your tailnet as its own device, so you can open it from anywhere.</td></tr>
+<tr><td><code>updater</code></td><td>The only service with Docker socket access. Checks for releases, and installs them when you click or on a daily schedule.</td></tr>
+</table>
+
+<h2>Several exit nodes</h2>
+<p>Each exit node has its own VPN file, Tailscale identity, hostname, VPN interface and routing table. They appear in Tailscale as separate exit nodes, so choosing a location is choosing a device in the Tailscale app. Each one counts toward your tailnet's device limit.</p>
+<p>Nodes live under <code>./vpn/profiles/&lt;id&gt;/</code>. Turning one off in the Web UI stops its tunnel and its Tailscale device without deleting anything.</p>
+
+<h2>Staying safe when the VPN drops</h2>
+<ul>
+<li><b>Forwarding kill switch.</b> The default forward policy is <code>DROP</code>. Packets are only forwarded through the VPN interface, so a dead tunnel does not leak traffic through your home connection. IPv6 forwarding is dropped too.</li>
+<li><b>Auto-healing.</b> Every 30 seconds the bridge makes a real HTTPS request through each tunnel. After 3 failures in a row it restarts that node. Docker restarts the container if the main process exits.</li>
+<li><b>DNS fallbacks.</b> If the tunnel's DNS stops answering, the bridge's own lookups fall back to <code>1.1.1.1</code> and <code>9.9.9.9</code>, through the tunnel. Set <code>DNS_FALLBACK_SERVERS</code> to change or disable them.</li>
+<li><b>Least privilege.</b> The bridge needs <code>NET_ADMIN</code>, <code>NET_RAW</code> and <code>/dev/net/tun</code>. It does not need <code>privileged: true</code>.</li>
+</ul>
+<div class="note">Test the VPN-down behaviour on your own setup before relying on it for sensitive traffic, and check DNS and IPv6 on the client you use.</div>
+
+<h2>Direct connections</h2>
+<p>By default only tailscaled's own UDP port (<code>TS_PORT</code>, 41641) leaves through your local network, so peers can connect directly instead of through DERP relays. Client traffic, DNS and the control plane still go through the VPN. Peers can see your real public IP as a Tailscale endpoint. Set <code>TS_DIRECT_UNDERLAY=0</code> to keep everything inside the tunnel.</p>
+
+</main>
+<footer><div><span>Tailscale VPN Bridge is open source under the <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/blob/main/LICENSE">MIT License</a>.</span><span><a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/releases/latest">Releases</a> &middot; <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge/issues">Issues</a> &middot; <a href="https://github.com/Alexandre1116/tailscale-vpn-bridge">Source</a></span></div></footer>
+</body>
+</html>
