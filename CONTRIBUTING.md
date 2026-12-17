@@ -35,7 +35,7 @@ python -m pip install -r webui/requirements-dev.txt pip-audit
 
 ## Check your change
 
-These are the same checks CI runs. Run them before you push.
+These are the Python and shell checks CI runs. CI also builds the images for amd64 and arm64 and scans them with Trivy, which you do not need to run locally (`docker compose build` is enough to catch a broken Dockerfile). Run the checks below before you push.
 
 ```bash
 pytest -q
